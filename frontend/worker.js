@@ -410,8 +410,8 @@ async function generateRulesInsight(env, report) {
 
   const caller_questions = [
     "Have you received your laboratory report and had a chance to view it?",
-    "Have you discussed these test results with your treating doctor yet?",
-    "Would you like our team to schedule a consultation with our doctor to review the report?",
+    "Have you discussed these test results with your physician yet?",
+    "Would you like our team to help schedule your follow-up test or wellness care plan?",
     "Have you experienced any new, unusual, or changing physical symptoms recently?",
     "Are you currently taking any prescribed regular medications or daily supplements?"
   ];
@@ -486,7 +486,7 @@ const LABTRACE_DEFAULT_URL = "https://thyrocare.secondmedic.workers.dev";
 const LABTRACE_READY = new Set(["report_ready", "delivered"]);
 const WORK_ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
-const ROLES = new Set(["ADMIN", "CALLER", "DOCTOR"]);
+const ROLES = new Set(["ADMIN", "CALLER"]);
 
 // ---------- small crypto helpers (Web Crypto) ----------
 const enc = new TextEncoder();
@@ -644,32 +644,26 @@ async function signIn(request, env, store) {
   return reply(200, publicUser(user), sessionCookie(token, 12 * 3600));
 }
 
-// Admin-only areas, plus areas a role may read but not change. Callers never see lab findings.
+// Admin-only areas, plus areas a CRM agent may read but not change. CRM agents never see lab findings.
 function forbidden(path, method, role) {
   if (role === "ADMIN") {
-    if ((method === "POST" || method === "DELETE") && /^\/patients\/\d+\/conditions(\/|$)/.test(path)) return true;
-    if (method === "POST" && /^\/clinical-tasks\/\d+\/complete$/.test(path)) return true;
-    if (method === "POST" && /^\/followups\/\d+\/journey\/day90-confirm$/.test(path)) return true;
-    if (method === "POST" && /^\/retest-recommendations\/\d+\/approve$/.test(path)) return true;
-    if (method === "POST" && /^\/followups\/\d+\/bundles\/[^/]+\/accept$/.test(path)) return true;
     return false;
   }
   if (/^\/(imports|users|admin|audit|integrations|orders)(\/|$)/.test(path)) {
-    if (path === "/audit" && role === "DOCTOR") return false;
     return true;
   }
   if (path === "/relationship/summary") return true;
   if (path === "/outbound-messages") return true;
   if (/^\/kpis\/retesting(\.csv)?$/.test(path)) return true;
   if (method !== "GET" && /^\/health-hubs(\/|$)/.test(path)) return true;
-  if (role === "DOCTOR" && method === "POST" && /^\/rules\/[a-zA-Z0-9_]+\/signoff$/.test(path)) return false;
-  if (method !== "GET" && /^\/(settings|rules|doctors)(\/|$)/.test(path)) return true;
+  if (method !== "GET" && /^\/(settings|rules|crm-agents)(\/|$)/.test(path)) return true;
   if (role === "CALLER") {
     if (method === "GET" && /^\/patients\/\d+\/(relationship|programs|referrals)$/.test(path)) return false;
     if (/^\/reports\/\d+\/insight(?:\/|$)/.test(path) && method === "GET") return false;
+    if (method === "POST" && /^\/retest-recommendations\/\d+\/ordered$/.test(path)) return false;
     if (/^\/(settings|rules)(\/|$)/.test(path)) return true;
     if (/^\/followups\/\d+\/(recommendations|compare|journey\/day90-confirm|bundles)/.test(path)) return true;
-    if (/^\/retest-recommendations\/\d+\/(approve|explain|ordered)$/.test(path)) return true;
+    if (/^\/retest-recommendations\/\d+\/(approve|explain)$/.test(path)) return true;
     if (/^\/(reports|patients|trends|exports\/trends|touchpoints|program-recommendations|medicines|home-visits|family-links|clinical-tasks|monitoring-schedules)(\/|$)/.test(path)) return true;
   }
   return false;
@@ -914,7 +908,7 @@ async function processLabtraceReport(env, store, report, ltSession, suppliedBody
 
   const now = new Date().toISOString();
   if (result.parameters && result.parameters.length > 0) {
-    await kvPut(env, `report_params:${report.id}`, result.parameters);
+    await kvPut(env, `report_params:${report.id}`, result.parameters, 90 * 86400);
     report.extract_status = "DONE";
     report.extracted_at = now;
     report.extract_error = "";
@@ -926,7 +920,7 @@ async function processLabtraceReport(env, store, report, ltSession, suppliedBody
     report.status = report.needs_review || !report.gender || !report.age ? "NEEDS_REVIEW" : "READY";
 
     const ins = await generateRulesInsight(env, report);
-    await kvPut(env, `insight:${report.id}`, ins);
+    await kvPut(env, `insight:${report.id}`, ins, 90 * 86400);
     if (!store.insights) store.insights = {};
     store.insights[report.id] = ins;
 
@@ -1294,7 +1288,7 @@ async function pullFromLabTrace(env, store, range, actorId) {
     store.reports.unshift(report);
     store.followups.unshift({
       id: nextId(store.followups), order_id: order.id, report_id: report.id, patient_id: patient.id, patient_name: patient.name,
-      mobile, priority: "ROUTINE", stage: "QUEUED", retest_tier: null, retest_score: null, assigned_doctor_id: null,
+      mobile, priority: "ROUTINE", stage: "QUEUED", retest_tier: null, retest_score: null, assigned_agent_id: null,
       due_on: now.slice(0, 10), report_age_days: 0, buckets: [], deficits_summary: "", created_at: now
     });
     batchPatients.push({ order_id: orderNo, patient_id: patient.id, patient_name: patient.name, mobile, report_id: report.id, classification: null, abnormal_count: null });
@@ -1406,15 +1400,15 @@ function getDefaultStore() {
     results: { normal: 0, abnormal: 0 },
     patients_per_bucket: {},
     followups_due: { today: 0, this_week: 0, overdue: 0, parked: 0 },
-    calls: { made: 0, by_outcome: {}, bookings: 0, consent_rate_pct: 0, doctor_calls_done: 0 },
+    calls: { made: 0, by_outcome: {}, bookings: 0, consent_rate_pct: 0, agent_calls_completed: 0 },
     retests: { recommended: 0, ordered: 0 },
     funnel: [],
     needs_attention: { failed_fetch: 0, failed_extract: 0, needs_review: 0, pending_identity: 0 },
-    doctors: []
+    crm_agents: []
   };
 
   const users = [];
-  const doctors = [];
+  const crm_agents = [];
   const notifications = { unread: 0, items: [] };
   const settings = {
     caller_can_view_results: false,
@@ -1453,7 +1447,7 @@ function getDefaultStore() {
     orders,
     dashboard,
     users,
-    doctors,
+    crm_agents,
     notifications,
     settings,
     followups,
@@ -1549,7 +1543,27 @@ async function getStore(env) {
         if (data.settings && data.settings.whatsapp_enabled === undefined) data.settings.whatsapp_enabled = false;
         if (data.settings && data.settings.callback_number === undefined) data.settings.callback_number = "";
         ensureHubs(data);
+        if (!data.crm_agents) data.crm_agents = [];
+        let crmMigrated = false;
+        if (data.doctors) {
+          delete data.doctors;
+          crmMigrated = true;
+        }
+        if ((data.users || []).some((u) => u && u.role === "DOCTOR")) {
+          data.users = (data.users || []).filter((u) => u && u.role !== "DOCTOR");
+          crmMigrated = true;
+        }
         if (!data.followups) data.followups = [];
+        for (const f of data.followups) {
+          if (f.assigned_doctor_id !== undefined) {
+            if (f.assigned_agent_id === undefined) f.assigned_agent_id = null;
+            delete f.assigned_doctor_id;
+            crmMigrated = true;
+          }
+          if (f.stage === "DOCTOR_DONE") { f.stage = "COMPLETED"; crmMigrated = true; }
+          if (f.retest_status === "DOCTOR_TO_SET") { f.retest_status = "SCHEDULE_PENDING"; crmMigrated = true; }
+          if (f.retest_status === "DOCTOR_SET") { f.retest_status = "MANUAL_SET"; crmMigrated = true; }
+        }
         for (const r of data.reports || []) {
           if (r.status === "READY" && !data.followups.some((f) => f.report_id === r.id)) {
             data.followups.push({
@@ -1566,13 +1580,14 @@ async function getStore(env) {
               buckets: ["OTHER"],
               retest_score: 50,
               retest_tier: "MEDIUM",
-              assigned_doctor_id: null,
+              assigned_agent_id: null,
               suppressed_reason: "",
               score_breakdown: [],
               buckets_detail: []
             });
           }
         }
+        if (crmMigrated) await saveStore(env, data);
         return data;
       }
     } catch (_) {}
@@ -1679,7 +1694,7 @@ async function handleApiRequest(request, url, env) {
       if (fu?.stage === "CALLED" || fu?.stage === "CALL_INITIATED" || fu?.stage === "OUTBOUND_CALL") callStatus = "Call initiated";
       else if (fu?.stage === "CALL_LATER" || fu?.stage === "NOT_REACHABLE") callStatus = "Retry calling";
       else if (fu?.stage === "CONSENT_GIVEN" || fu?.stage === "BOOKED") callStatus = "Followup pending";
-      else if (fu?.stage === "DOCTOR_DONE") callStatus = "Completed";
+      else if (fu?.stage === "COMPLETED" || fu?.stage === "DOCTOR_DONE") callStatus = "Completed";
 
       const sourceLabel = b.source === "labtrace" ? "LabTrace App" : "Manual";
       const labtraceId = pat?.order_id || ord?.order_id || "";
@@ -1895,7 +1910,7 @@ async function handleApiRequest(request, url, env) {
         by_outcome: {},
         bookings: 0,
         consent_rate_pct: 0,
-        doctor_calls_done: 0
+        agent_calls_completed: (store.followups || []).filter((f) => f.stage === "COMPLETED").length
       },
       retests: { recommended: 0, ordered: 0 },
       funnel: [],
@@ -1905,7 +1920,16 @@ async function handleApiRequest(request, url, env) {
         needs_review: reports.filter((r) => r && r.needs_review === true).length,
         pending_identity: 0
       },
-      doctors: [],
+      crm_agents: (store.crm_agents || []).filter((a) => a.active !== false).map((a) => {
+        const openFus = (store.followups || []).filter((f) => f.assigned_agent_id === a.id && !f.suppressed_reason && !DONE_STAGES.has(f.stage));
+        return {
+          id: a.id, name: a.name, in_pilot: Boolean(a.in_pilot),
+          open_cases: openFus.length,
+          escalations: openFus.filter((f) => f.priority === "ESCALATION").length,
+          not_accepted: openFus.filter((f) => !f.accepted_at).length,
+          calls_done: (store.followups || []).filter((f) => f.assigned_agent_id === a.id && f.stage === "COMPLETED").length,
+        };
+      }),
       programs: Object.values(progMap).sort((a, b) => a.code.localeCompare(b.code)),
       finding_funnel: findingFunnel,
       journeys: dashboardJourneysInStore(store)
@@ -1924,7 +1948,7 @@ async function handleApiRequest(request, url, env) {
     return reply(200, store.notifications);
   }
 
-  // --- USERS & DOCTORS ---
+  // --- USERS & CRM AGENTS ---
   if (path === "/users") {
     if (method === "GET") return reply(200, store.users.map(publicUser));
     if (method === "POST") {
@@ -1933,7 +1957,7 @@ async function handleApiRequest(request, url, env) {
       const name = String(u.name || "").trim().slice(0, 120);
       const role = String(u.role || "").toUpperCase();
       if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply(400, { detail: "Enter a name and a valid email." });
-      if (!ROLES.has(role)) return reply(400, { detail: "Role must be ADMIN, CALLER or DOCTOR." });
+      if (!ROLES.has(role)) return reply(400, { detail: "Role must be ADMIN or CALLER." });
       if (String(u.password || "").length < 10) return reply(400, { detail: "The password needs at least 10 characters." });
       if (store.users.some((x) => String(x.email || "").toLowerCase() === email)) return reply(409, { detail: "A user with this email already exists." });
       const nu = {
@@ -1958,7 +1982,7 @@ async function handleApiRequest(request, url, env) {
     }
     if (b.role !== undefined) {
       const role = String(b.role).toUpperCase();
-      if (!ROLES.has(role)) return reply(400, { detail: "Role must be ADMIN, CALLER or DOCTOR." });
+      if (!ROLES.has(role)) return reply(400, { detail: "Role must be ADMIN or CALLER." });
       if (target.id === me.id && role !== "ADMIN") return reply(400, { detail: "You cannot remove your own admin role." });
       target.role = role;
     }
@@ -1972,15 +1996,45 @@ async function handleApiRequest(request, url, env) {
     return reply(200, publicUser(target));
   }
 
-  if (path === "/doctors") {
-    if (method === "GET") return reply(200, store.doctors);
+  if (path === "/crm-agents") {
+    if (!store.crm_agents) store.crm_agents = [];
+    if (method === "GET") {
+      const list = store.crm_agents.map((a) => me.role === "CALLER"
+        ? { id: a.id, name: a.name, team: a.team || "", languages: a.languages || [], priority_order: a.priority_order ?? 100, active: a.active !== false }
+        : a);
+      return reply(200, list);
+    }
     if (method === "POST") {
       const d = await request.json().catch(() => ({}));
-      const nd = { id: store.doctors.length + 1, ...d, open_cases: 0, escalations: 0, not_accepted: 0, upcoming_bookings: 0, calls_done: 0 };
-      store.doctors.push(nd);
+      const na = {
+        id: nextId(store.crm_agents),
+        user_id: d.user_id ?? null,
+        name: String(d.name || "").trim().slice(0, 120),
+        team: String(d.team || "").trim().slice(0, 120),
+        languages: Array.isArray(d.languages) ? d.languages : [],
+        priority_order: Number(d.priority_order ?? 100),
+        active: d.active !== false,
+        phone: String(d.phone || "").trim().slice(0, 30),
+        in_pilot: Boolean(d.in_pilot),
+      };
+      store.crm_agents.push(na);
+      recordAudit(store, me, "create", "crm_agent", na.id);
       await saveStore(env, store);
-      return reply(201, nd);
+      return reply(201, na);
     }
+  }
+  const agentMatch = path.match(/^\/crm-agents\/(\d+)$/);
+  if (agentMatch && method === "PUT") {
+    const aid = parseInt(agentMatch[1], 10);
+    const ag = (store.crm_agents || []).find((a) => a.id === aid);
+    if (!ag) return reply(404, { detail: "No such CRM agent" });
+    const d = await request.json().catch(() => ({}));
+    for (const k of ["user_id", "name", "team", "languages", "priority_order", "active", "phone", "in_pilot"]) {
+      if (d[k] !== undefined) ag[k] = d[k];
+    }
+    recordAudit(store, me, "update", "crm_agent", aid);
+    await saveStore(env, store);
+    return reply(200, ag);
   }
 
   // --- SETTINGS --- (credentials are Worker secrets and never appear here)
@@ -2089,7 +2143,7 @@ async function handleApiRequest(request, url, env) {
         label = "Retest due";
       }
     } else {
-      label = f.retest_plan?.label || (f.retest_status === "DOCTOR_TO_SET" ? "Doctor to set retest date" : "Retest due");
+      label = f.retest_plan?.label || (f.retest_status === "SCHEDULE_PENDING" ? "Retest date to be scheduled" : "Retest due");
     }
     const out = {
       id: f.id,
@@ -2114,7 +2168,7 @@ async function handleApiRequest(request, url, env) {
         : getTierMeta(store.rules, f.protocol_tier || "LONG_TERM").label,
     };
     if (!full && hasComparison) {
-      out.comparison_notice = "Results compared \u2014 doctor review scheduled";
+      out.comparison_notice = "Results compared \u2014 follow-up scheduled";
       out.comparison_date = String(f.due_on || todayIstStr()).slice(0, 10);
     }
     if (full) {
@@ -2124,7 +2178,7 @@ async function handleApiRequest(request, url, env) {
       out.retest_tier = f.retest_tier || "MEDIUM";
       out.protocol_tier = f.protocol_tier || "LONG_TERM";
       out.sla_escalated_at = f.sla_escalated_at || null;
-      out.assigned_doctor_id = f.assigned_doctor_id || null;
+      out.assigned_agent_id = f.assigned_agent_id || null;
       out.treatment_anchor_on = f.treatment_anchor_on ?? null;
       out.reminder_on = f.reminder_on ?? null;
       out.retest_plan = f.retest_plan ?? null;
@@ -2229,25 +2283,37 @@ async function handleApiRequest(request, url, env) {
     }
     return reply(200, out);
   }
-  if ((path === "/doctor/queue" || path === "/doctor-queue") && method === "GET") {
-    if (me.role === "CALLER") return reply(403, { detail: "Not allowed" });
+  if (path === "/agent/queue" && method === "GET") {
+    const isFull = me.role === "ADMIN" || Boolean(store.settings?.caller_can_view_results);
     const protocolTierFilter = url.searchParams.get("protocol_tier");
+    const agentIdParam = url.searchParams.get("agent_id");
+    if (me.role === "CALLER" && !isFull && protocolTierFilter) return reply(403, { detail: "Not allowed" });
+    const mine = me.role === "CALLER"
+      ? (store.crm_agents || []).find((a) => a.user_id === me.id && a.active !== false)
+      : (agentIdParam ? (store.crm_agents || []).find((a) => a.id === parseInt(agentIdParam, 10)) : null);
+    if (me.role === "CALLER" && !mine) return reply(200, []);
     const progs = store.rules?.care_programs?.data || store.rules?.care_programs || DEFAULT_CARE_PROGRAMS;
     const considerCodes = new Set(progs.filter((p) => p.mode === "DOCTOR_CONSIDER").map((p) => p.code));
-    const list = (me.role === "DOCTOR"
-      ? store.followups.filter((f) => !f.assigned_doctor_id || f.assigned_doctor_id === me.id)
-      : store.followups
+    const list = (mine
+      ? (store.followups || []).filter((f) => f.assigned_agent_id === mine.id)
+      : (store.followups || [])
     )
-      .filter((f) => !f.suppressed_reason && !DONE_STAGES.has(f.stage) && (["BOOKED", "CONSENT_GIVEN"].includes(f.stage) || ["ESCALATION", "URGENT"].includes(f.priority) || f.retest_status === "DOCTOR_TO_SET" || f.protocol_tier === "URGENT"))
+      .filter((f) => {
+        if (f.suppressed_reason || DONE_STAGES.has(f.stage)) return false;
+        const parked = f.priority === "ROUTINE" && f.retest_tier === "LOW" && f.protocol_tier !== "URGENT";
+        return !parked;
+      })
       .filter((f) => (!protocolTierFilter || (f.protocol_tier || "LONG_TERM") === protocolTierFilter))
       .sort(sortFollowupsUrgentFirst)
       .map((f) => {
-        const recs = (store.program_recommendations || []).filter((r) => r.patient_id === f.patient_id && r.status === "SUGGESTED");
-        return {
-          ...fuRowOut(f, true),
-          pending_plans: recs.filter((r) => !considerCodes.has(r.program_code)).length,
-          pending_consider: recs.filter((r) => considerCodes.has(r.program_code)).length
-        };
+        const unread = ((store.comments?.[f.id]) || []).filter((c) => c.role !== me.role && (me.role === "ADMIN" || c.for_caller !== false) && !c.read_at).length;
+        const row = { ...fuRowOut(f, isFull), unread_comments: unread, accepted: Boolean(f.accepted_at) };
+        if (isFull) {
+          const recs = (store.program_recommendations || []).filter((r) => r.patient_id === f.patient_id && r.status === "SUGGESTED");
+          row.pending_plans = recs.filter((r) => !considerCodes.has(r.program_code)).length;
+          row.pending_consider = recs.filter((r) => considerCodes.has(r.program_code)).length;
+        }
+        return row;
       });
     return reply(200, list);
   }
@@ -2255,7 +2321,7 @@ async function handleApiRequest(request, url, env) {
   if (path.startsWith("/identity-reviews/") && method === "POST") return reply(200, { ok: true });
   if (path === "/audit" && method === "GET") return reply(200, store.audit);
   if (path === "/reports" && method === "POST") {
-    if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only administrators and doctors can create reports." });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only administrators can create reports." });
     const body = await request.json().catch(() => ({}));
     const orderId = String(body.order_id || `ORD-${Date.now()}`).trim().slice(0, 64);
     const patientName = String(body.patient_name || body.name || "Patient").trim().slice(0, 120);
@@ -2373,7 +2439,7 @@ async function handleApiRequest(request, url, env) {
 
   const repExtractMatch = path.match(/^\/reports\/(\d+)\/extract$/);
   if (repExtractMatch && method === "POST") {
-    if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only administrators and doctors can extract reports." });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only administrators can extract reports." });
     const rid = parseInt(repExtractMatch[1], 10);
     const rep = store.reports.find((r) => r.id === rid);
     if (!rep) return reply(404, { detail: "Report not found" });
@@ -2386,7 +2452,7 @@ async function handleApiRequest(request, url, env) {
 
   const repPatchMatch = path.match(/^\/reports\/(\d+)$/);
   if (repPatchMatch && method === "PATCH") {
-    if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only administrators and doctors can edit reports." });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only administrators can edit reports." });
     const rid = parseInt(repPatchMatch[1], 10);
     const rep = store.reports.find((r) => r.id === rid);
     if (!rep) return reply(404, { detail: "Report not found" });
@@ -2419,7 +2485,7 @@ async function handleApiRequest(request, url, env) {
 
   const paramPatchMatch = path.match(/^\/reports\/(\d+)\/parameters\/([a-zA-Z0-9_-]+)$/);
   if (paramPatchMatch && method === "PATCH") {
-    if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only administrators and doctors can edit parameters." });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only administrators can edit parameters." });
     const rid = parseInt(paramPatchMatch[1], 10);
     const pid = paramPatchMatch[2];
     const rep = store.reports.find((r) => r.id === rid);
@@ -2449,7 +2515,7 @@ async function handleApiRequest(request, url, env) {
 
   const repApproveMatch = path.match(/^\/reports\/(\d+)\/approve$/);
   if (repApproveMatch && method === "POST") {
-    if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only administrators and doctors can approve reports." });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only administrators can approve reports." });
     const rid = parseInt(repApproveMatch[1], 10);
     const rep = store.reports.find((r) => r.id === rid);
     if (!rep) return reply(404, { detail: "Report not found" });
@@ -2476,7 +2542,7 @@ async function handleApiRequest(request, url, env) {
         buckets: abn.length > 0 ? ["OTHER"] : [],
         retest_score: 50,
         retest_tier: "MEDIUM",
-        assigned_doctor_id: null,
+        assigned_agent_id: null,
         suppressed_reason: "",
         score_breakdown: [],
         buckets_detail: []
@@ -2543,7 +2609,7 @@ async function handleApiRequest(request, url, env) {
     }
     if (!sub && method === "GET") {
       if (me.role === "CALLER") {
-        if (ins.status !== "APPROVED") return reply(403, { detail: "Report insights are only visible to callers once approved by a doctor" });
+        if (ins.status !== "APPROVED") return reply(403, { detail: "Report insights are only visible to CRM agents once approved by an admin" });
         return reply(200, {
           id: ins.id,
           report_id: rid,
@@ -2688,21 +2754,6 @@ async function handleApiRequest(request, url, env) {
       status: 200,
       headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="trend-${pid}.csv"` }
     });
-  }
-
-  const callCardApproveMatch = path.match(/^\/call-cards\/(\d+)\/approve$/);
-  if (callCardApproveMatch && method === "POST") {
-    const cid = parseInt(callCardApproveMatch[1], 10);
-    let targetCard = null;
-    for (const [fid, card] of Object.entries(store.callcards || {})) {
-      if (card.id === cid) targetCard = card;
-    }
-    if (!targetCard) return reply(404, { detail: "No such call card" });
-    if (targetCard.validation_status !== "VALID") return reply(409, { detail: "Fix validation problems before approving" });
-    targetCard.doctor_approved_by = me.id;
-    targetCard.doctor_approved_at = new Date().toISOString();
-    await saveStore(env, store);
-    return reply(200, { ...targetCard, approved: true, approved_at: targetCard.doctor_approved_at, label: "Approved by doctor" });
   }
 
   const callCardPutMatch = path.match(/^\/call-cards\/(\d+)$/);
@@ -2932,7 +2983,7 @@ async function handleApiRequest(request, url, env) {
 
   const enrAssessMatch = path.match(/^\/care-plans\/enrollments\/(\d+)\/assess$/);
   if (enrAssessMatch && method === "POST") {
-    if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only doctors and admins can assess enrollments" });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only admins can assess enrollments" });
     const eid = parseInt(enrAssessMatch[1], 10);
     const b = await request.json().catch(() => ({}));
     if (!store.plan_enrollments) store.plan_enrollments = [];
@@ -2942,7 +2993,7 @@ async function handleApiRequest(request, url, env) {
       enr.status = "NOT_ELIGIBLE";
       enr.eligibility_note_code = b.note_code || "NOT_ELIGIBLE_FOR_MEDICAL_TREATMENT";
     } else {
-      enr.status = "DOCTOR_ASSESSED";
+      enr.status = "ASSESSED";
       enr.eligibility_note_code = b.note_code || "";
     }
     enr.assessed_by = me.id;
@@ -3328,7 +3379,7 @@ async function handleApiRequest(request, url, env) {
       return reply(200, await buildComparePayload(fu.patient_id, rep, fu));
     }
     if (sub === "/journey/day90-confirm" && method === "POST") {
-      if (me.role !== "DOCTOR") return reply(403, { detail: "Only doctors may confirm Day 90 retesting" });
+      if (me.role !== "ADMIN") return reply(403, { detail: "Only admins may confirm Day 90 retesting" });
       const fu = store.followups.find((f) => f.id === fid);
       if (!fu) return reply(404, { detail: "Follow-up not found." });
       const b = await request.json().catch(() => ({}));
@@ -3478,7 +3529,10 @@ async function handleApiRequest(request, url, env) {
         if (!["ROUTINE", "ESCALATION"].includes(body.priority)) return reply(422, { detail: "Priority must be ROUTINE or ESCALATION" });
         fu.priority = body.priority;
       }
-      if (body.assigned_doctor_id !== undefined) fu.assigned_doctor_id = body.assigned_doctor_id;
+      if (body.assigned_agent_id !== undefined) {
+        fu.assigned_agent_id = body.assigned_agent_id;
+        fu.assigned_at = fu.assigned_at || new Date().toISOString();
+      }
       if (body.protocol_tier !== undefined) {
         const tc = String(body.protocol_tier || "").trim().toUpperCase();
         if (!TIER_ORDER[tc]) return reply(422, { detail: "Invalid protocol_tier" });
@@ -3516,9 +3570,9 @@ async function handleApiRequest(request, url, env) {
           fu.retest_window_end = rd;
           fu.due_on = rd;
           fu.next_followup_on = rd;
-          if (fu.retest_status === "DOCTOR_TO_SET") {
-            fu.retest_status = "DOCTOR_SET";
-            fu.retest_plan = { ...(fu.retest_plan || {}), status: "DOCTOR_SET", label: "Doctor set retest date" };
+          if (fu.retest_status === "SCHEDULE_PENDING") {
+            fu.retest_status = "MANUAL_SET";
+            fu.retest_plan = { ...(fu.retest_plan || {}), status: "MANUAL_SET", label: "Retest date set" };
           }
         }
       }
@@ -3549,17 +3603,15 @@ async function handleApiRequest(request, url, env) {
       if (!fuExists) return reply(404, { detail: "Follow-up not found." });
       const card = store.callcards?.[fid] || store.call_cards?.[fid];
       if (!card) return reply(404, { detail: "No call card yet" });
-      const versions = card.versions && card.versions.length ? card.versions : [{ id: card.id, version: card.version || 1, validation_status: card.validation_status || "VALID", edited_by: 1, approved: Boolean(card.doctor_approved_at), created_at: card.created_at }];
+      const versions = card.versions && card.versions.length ? card.versions : [{ id: card.id, version: card.version || 1, validation_status: card.validation_status || "VALID", edited_by: 1, created_at: card.created_at }];
       return reply(200, {
         ...card,
-        approved: Boolean(card.doctor_approved_at),
-        approved_at: card.doctor_approved_at || null,
-        label: card.doctor_approved_at ? "Approved by doctor" : "AI-generated draft, doctor to confirm",
+        label: card.validation_status === "NEEDS_REVIEW" ? "Needs review" : "Ready for CRM agent",
         versions
       });
     }
     if (sub === "/call-card/generate" && method === "POST") {
-      if (me.role !== "ADMIN" && me.role !== "DOCTOR") return reply(403, { detail: "Only clinicians can generate call cards" });
+      if (me.role !== "ADMIN") return reply(403, { detail: "Only admins can generate call cards" });
       if (!fuExists) return reply(404, { detail: "Follow-up not found." });
       const fu = store.followups.find(f => f.id === fid);
       const rep = store.reports.find(r => r.id === fu.report_id) || store.reports[0];
@@ -3592,29 +3644,17 @@ async function handleApiRequest(request, url, env) {
           ideal_window: { from: now.slice(0, 10), to: now.slice(0, 10) },
           confidence: "medium"
         },
-        doctor_script: {
-          opening: "Hello, I am Dr. from SecondMedic reviewing your recent health checkup.",
-          closing: "We will monitor your parameters and follow up.",
-          next_followup_suggestion: "Suggested next review in 90 days",
-          discussion_points: ["Discuss lifestyle, diet, and physical activity"],
-          scientific_talking_points: abnormal.map(p => `${p.param_name_raw} is outside range`),
-          questions_to_ask: ["Are you experiencing fatigue or unusual symptoms?"],
-          counselling_points: ["Maintain balanced nutrition and regular hydration"],
-          tests_to_suggest: ["Recommend HbA1c: Routine monitor"],
-          red_flags: ["Chest discomfort", "Shortness of breath"]
-        },
         caller_script: {
           opening: "Namaste, I am calling from SecondMedic regarding your recent diagnostic report.",
           identity_check: "May I please speak with the patient?",
-          free_followup_pitch: "We have reviewed your health check and would like to arrange a complimentary follow-up consultation with our doctor to explain your results.",
-          consent_request: "May I have your consent to connect you with our doctor?",
-          slot_offer: "Would today afternoon or tomorrow morning be convenient for you?",
-          objection_handling: [{ objection: "Is this free?", reply: "Yes, this follow-up consultation is completely complimentary." }],
+          free_followup_pitch: "We have reviewed your health check and would like to help arrange your follow-up test or wellness care plan.",
+          consent_request: "May I have your consent to coordinate your follow-up and booking?",
+          slot_offer: "Would today afternoon or tomorrow morning be convenient for your test or callback?",
+          objection_handling: [{ objection: "Is this free?", reply: "Yes, this follow-up coordination call is completely complimentary." }],
           do_not_say: ["Do not diagnose any illness", "Do not discuss medicine dosages"],
           urgent_symptom_protocol: "If you feel severe pain or difficulty breathing, please seek emergency medical attention immediately.",
           closing: "Thank you for your time. Stay healthy!"
-        },
-        needs_doctor_review: true
+        }
       };
       const card = {
         id: cardId || 1,
@@ -3627,8 +3667,6 @@ async function handleApiRequest(request, url, env) {
         validation_status: "VALID",
         validation_errors: [],
         notice: null,
-        doctor_approved_by: null,
-        doctor_approved_at: null,
         created_at: now,
         versions: []
       };
@@ -3637,10 +3675,8 @@ async function handleApiRequest(request, url, env) {
       await saveStore(env, store);
       return reply(201, {
         ...card,
-        approved: false,
-        approved_at: null,
-        label: "AI-generated draft, doctor to confirm",
-        versions: [{ id: card.id, version: 1, validation_status: "VALID", edited_by: me.id, approved: false, created_at: now }]
+        label: "Ready for CRM agent",
+        versions: [{ id: card.id, version: 1, validation_status: "VALID", edited_by: me.id, created_at: now }]
       });
     }
     if (sub === "/caller-card" && method === "GET") {
@@ -3703,7 +3739,7 @@ async function handleApiRequest(request, url, env) {
         protocol_tier_colour: tmeta.colour_token,
         protocol_tier_label: tmeta.caller_label,
         monitoring_due: monitoringDue,
-        comparison_notice: hasComp ? "Results compared \u2014 doctor review scheduled" : null,
+        comparison_notice: hasComp ? "Results compared \u2014 follow-up scheduled" : null,
         comparison_date: hasComp ? String(fu?.due_on || todayIstStr()).slice(0, 10) : null,
         journey_caller_label: jCallerLabel,
         program_followups: programFollowups,
@@ -3723,7 +3759,7 @@ async function handleApiRequest(request, url, env) {
       const fu = store.followups.find(f => f.id === fid);
       if (!fu) return reply(404, { detail: "Follow-up not found" });
       if (!store.consents) store.consents = {};
-      const consentObj = { given_at: new Date().toISOString(), channel: me.role === "DOCTOR" ? "doctor_call" : "caller_call", script_version: "v1" };
+      const consentObj = { given_at: new Date().toISOString(), channel: "caller_call", script_version: "v1" };
       store.consents[fid] = consentObj;
       if (fu.stage === "NOT_CALLED" || fu.stage === "CALLED") fu.stage = "CONSENT_GIVEN";
       await saveStore(env, store);
@@ -3737,54 +3773,22 @@ async function handleApiRequest(request, url, env) {
       const sym = String(b.symptom_code || "").trim().toUpperCase();
       if (adh && !ADHERENCE_CODES.has(adh)) return reply(422, { detail: "Invalid adherence_code" });
       if (sym && !SYMPTOM_CODES.has(sym)) return reply(422, { detail: "Invalid symptom_code" });
+      if (b.outcome === "COMPLETED") {
+        if (!store.consents?.[fid]) return reply(409, { detail: "Record the patient's consent before completing" });
+        fu.stage = "COMPLETED";
+        fu.accepted_at = fu.accepted_at || new Date().toISOString();
+      } else if (b.outcome) {
+        fu.stage = b.outcome;
+      }
       if (!store.workflows[fid]) store.workflows[fid] = { calls: [] };
       if (!store.workflows[fid].calls) store.workflows[fid].calls = [];
       const callLog = { outcome: b.outcome || "NOT_REACHABLE", role: me.role, adherence_code: adh, symptom_code: sym, notes: b.notes || "", started_at: new Date().toISOString() };
       store.workflows[fid].calls.unshift(callLog);
       fu.attempts = (fu.attempts || 0) + 1;
-      if (b.outcome === "BOOKED") fu.stage = "BOOKED";
-      else if (b.outcome) fu.stage = b.outcome;
       if (adh || sym) recordCheckinInStore(store, fu, { adherenceCode: adh, symptomCode: sym, userId: me.id, role: me.role });
       else syncJourneyEventsInStore(store, { followupId: fid });
       await saveStore(env, store);
-      return reply(201, { stage: fu.stage, attempts: fu.attempts, appointment: null });
-    }
-    if (sub === "/doctor-outcome" && method === "POST") {
-      const fu = store.followups.find(f => f.id === fid);
-      if (!fu) return reply(404, { detail: "Follow-up not found" });
-      const b = await request.json().catch(() => ({}));
-      if (b.outcome === "DOCTOR_DONE") {
-        fu.stage = b.retest_codes && b.retest_codes.length > 0 ? "RETEST_RECOMMENDED" : "DOCTOR_DONE";
-        if (b.retest_codes && b.retest_codes.length > 0) {
-          if (!store.recommendations) store.recommendations = {};
-          const exRec = store.recommendations[fid];
-          if (exRec && exRec.source === "PROTOCOL") {
-            exRec.test_codes = b.retest_codes;
-            exRec.source = "DOCTOR";
-            exRec.doctor_id = me.id;
-            exRec.approved_by_doctor_id = me.id;
-          } else {
-            store.recommendations[fid] = { id: nextId(Object.values(store.recommendations || {})), followup_id: fid, doctor_id: me.id, approved_by_doctor_id: me.id, test_codes: b.retest_codes, ordered: false, ordered_ref: "", source: "DOCTOR" };
-          }
-          ensurePlanForFollowupInStore(store, fu);
-        }
-        if (b.next_followup_on) {
-          const nf = String(b.next_followup_on).slice(0, 10);
-          fu.next_followup_on = nf;
-          if (fu.retest_status === "DOCTOR_TO_SET") {
-            fu.due_on = nf;
-            fu.retest_window_start = nf;
-            fu.retest_window_end = nf;
-            fu.retest_status = "DOCTOR_SET";
-            fu.retest_plan = { ...(fu.retest_plan || {}), status: "DOCTOR_SET", label: "Doctor set retest date" };
-          }
-        }
-      } else if (b.outcome === "RECALL_CALLER") {
-        fu.stage = "CALL_LATER";
-      }
-      syncJourneyEventsInStore(store, { followupId: fid });
-      await saveStore(env, store);
-      return reply(200, { stage: fu.stage });
+      return reply(201, { stage: fu.stage, attempts: fu.attempts });
     }
     if (sub === "/workflow" && method === "GET") {
       const w = store.workflows[fid] || { calls: [] };
@@ -3797,7 +3801,6 @@ async function handleApiRequest(request, url, env) {
         suppressed_reason: fu?.suppressed_reason || "",
         call_later_at: fu?.call_later_at || null,
         consent,
-        appointment: null,
         calls: w.calls || [],
         accepted_at: fu?.accepted_at || null,
         next_followup_on: fu?.next_followup_on || null,
@@ -3952,19 +3955,6 @@ async function handleApiRequest(request, url, env) {
       const b = await request.json().catch(() => ({}));
       const cur = store.health_profiles[pid];
       const curClean = cleanProfile(cur);
-      if (b.conditions !== undefined && me.role !== "DOCTOR") {
-        const inc = cleanProfile({ conditions: b.conditions }).conditions;
-        const norm = (arr) => JSON.stringify((arr || []).map((c) => [c.code, c.status, c.stage || "", c.since || ""]));
-        if (norm(curClean.conditions) !== norm(inc)) {
-          return reply(403, { detail: "Only a doctor can confirm, change, or remove conditions" });
-        }
-      }
-      if (b.targets !== undefined && me.role !== "DOCTOR") {
-        const incT = cleanProfile({ targets: b.targets }).targets;
-        if (JSON.stringify(curClean.targets || {}) !== JSON.stringify(incT || {})) {
-          return reply(403, { detail: "Only a doctor can set or change per-patient clinical targets" });
-        }
-      }
       const mergedBody = { ...(b || {}) };
       if (mergedBody.conditions === undefined && cur) mergedBody.conditions = curClean.conditions;
       if (mergedBody.targets === undefined && cur) mergedBody.targets = curClean.targets;
@@ -4077,7 +4067,7 @@ async function handleApiRequest(request, url, env) {
       return reply(200, out);
     }
     if (!condCodeParam && method === "POST") {
-      if (me.role !== "DOCTOR") return reply(403, { detail: "Only a doctor can confirm or update conditions" });
+      if (me.role !== "ADMIN") return reply(403, { detail: "Only admins can confirm or update conditions" });
       const b = await request.json().catch(() => ({}));
       const code = String(b.code || "").trim().toUpperCase();
       if (!validConditionCodes(store.rules).has(code)) return reply(422, { detail: `Unknown condition code: ${code}` });
@@ -4129,7 +4119,7 @@ async function handleApiRequest(request, url, env) {
             details: "Select laboratory tests based on current medicines and comorbidities.",
             selected_tests: [],
             status: "OPEN",
-            assigned_doctor_id: openFu?.assigned_doctor_id || null,
+            assigned_user_id: null,
             created_at: new Date().toISOString(),
           });
           if (!store.notifications) store.notifications = { unread: 0, items: [] };
@@ -4151,7 +4141,7 @@ async function handleApiRequest(request, url, env) {
       return reply(200, out);
     }
     if (condCodeParam && method === "DELETE") {
-      if (me.role !== "DOCTOR") return reply(403, { detail: "Only a doctor can confirm, change, or remove conditions" });
+      if (me.role !== "ADMIN") return reply(403, { detail: "Only admins can confirm, change, or remove conditions" });
       const code = condCodeParam.trim().toUpperCase();
       const profile = cleanProfile(store.health_profiles[pid]);
       const kept = (profile.conditions || []).filter((c) => c.code !== code);
@@ -4177,7 +4167,7 @@ async function handleApiRequest(request, url, env) {
 
   const taskCompMatch = path.match(/^\/clinical-tasks\/(\d+)\/complete$/);
   if (taskCompMatch && method === "POST") {
-    if (me.role !== "DOCTOR") return reply(403, { detail: "Only a doctor can complete this clinical task" });
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only admins can complete this clinical task" });
     const tid = parseInt(taskCompMatch[1], 10);
     const task = (store.clinical_tasks || []).find((t) => t.id === tid);
     if (!task) return reply(404, { detail: "No such clinical task" });
@@ -5003,6 +4993,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    if (url.pathname.startsWith("/api/internal/")) {
+      return new Response(JSON.stringify({ detail: "Not found" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
 
     // If an external backend URL and secret are explicitly configured, proxy to it.
     if (env.BACKEND_URL && env.EDGE_SECRET) {
@@ -5015,7 +5011,7 @@ export default {
         out.headers.set("X-Content-Type-Options", "nosniff");
         return out;
       } catch {
-        return new Response(JSON.stringify({ detail: "Cannot reach backend. Falling back to edge engine." }), {
+        return new Response(JSON.stringify({ detail: "Backend unavailable." }), {
           status: 502,
           headers: { "Content-Type": "application/json" }
         });

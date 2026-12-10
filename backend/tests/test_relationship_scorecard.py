@@ -43,7 +43,7 @@ def test_small_cell_suppression(admin):
     assert corp_dim["proposed_metric"]["value"] == "< 10"
     assert corp_dim["data_status"] == "PARTIAL"
 
-def test_channel_crud_and_rbac(admin, doctor, caller):
+def test_channel_crud_and_rbac(admin, caller):
     # Express nodes CRUD
     res = admin.post("/api/v1/express-nodes", json={"name": "Express Pharma", "code": "EP1", "node_type": "PHARMACY", "city": "Delhi"})
     assert res.status_code == 201
@@ -57,8 +57,6 @@ def test_channel_crud_and_rbac(admin, doctor, caller):
     res_corp = admin.post("/api/v1/corporate-clients", json={"name": "Tech Corp", "code": "TECH", "pepm_inr": 500, "covered_members": 150, "contact": "hr@tech.com"})
     assert res_corp.status_code == 201
 
-    # RBAC: doctor and caller forbidden on scorecard and channel CRUD
-    assert doctor.get("/api/v1/relationship/scorecard").status_code == 403
+    # RBAC: caller forbidden on scorecard and channel CRUD
     assert caller.get("/api/v1/relationship/scorecard").status_code == 403
-    assert doctor.get("/api/v1/express-nodes").status_code == 403
     assert caller.get("/api/v1/express-nodes").status_code == 403

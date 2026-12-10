@@ -227,7 +227,7 @@ export function ensurePlanForFollowupInStore(store, fu, { report = null, params 
   if (!plan) {
     const existingIds = Object.values(store.recommendations).map((x) => Number(x.id) || 0);
     const nextRecId = existingIds.length ? Math.max(...existingIds) + 1 : 1;
-    const isDoc = fu.retest_status === "OVERRIDDEN" || fu.retest_status === "DOCTOR_SET";
+    const isDoc = fu.retest_status === "OVERRIDDEN" || fu.retest_status === "MANUAL_SET";
     plan = {
       id: nextRecId,
       followup_id: fu.id,
@@ -319,7 +319,7 @@ export function approvePlanInStore(store, plan, doctorId, { params = [] } = {}) 
   const fu = (store.followups || []).find((f) => f.id === plan.followup_id);
   if (fu) {
     syncPlanFieldsInStore(store, plan, fu, { params, doctorId });
-    if (["NOT_CALLED", "CALLED", "CONSENT_GIVEN", "BOOKED", "DOCTOR_DONE"].includes(fu.stage)) {
+    if (["NOT_CALLED", "CALLED", "CONSENT_GIVEN", "COMPLETED"].includes(fu.stage)) {
       fu.stage = "RETEST_RECOMMENDED";
     }
   }
@@ -437,14 +437,14 @@ export function acceptBundleInStore(store, fu, bundleCode, doctorId, { params = 
     plan.window_start = addDaysIso(anchor, Number(bundle.window_min_days || 90));
     plan.window_end = addDaysIso(anchor, Number(bundle.window_max_days || bundle.window_min_days || 90));
     plan.next_test_date = plan.window_start;
-    if (fu.retest_status !== "OVERRIDDEN" && fu.retest_status !== "DOCTOR_SET") {
+    if (fu.retest_status !== "OVERRIDDEN" && fu.retest_status !== "MANUAL_SET") {
       fu.retest_window_start = plan.window_start;
       fu.retest_window_end = plan.window_end;
       fu.due_on = plan.window_start;
     }
   }
   syncPlanFieldsInStore(store, plan, fu, { params, doctorId, bundleCode: bcode });
-  if (["NOT_CALLED", "CALLED", "CONSENT_GIVEN", "BOOKED", "DOCTOR_DONE"].includes(fu.stage)) {
+  if (["NOT_CALLED", "CALLED", "CONSENT_GIVEN", "COMPLETED"].includes(fu.stage)) {
     fu.stage = "RETEST_RECOMMENDED";
   }
 

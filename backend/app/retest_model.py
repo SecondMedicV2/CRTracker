@@ -148,7 +148,7 @@ def approve_plan(db: Session, plan: RetestRecommendation, doctor_id: int) -> Ret
     fu = db.get(Followup, plan.followup_id)
     if fu:
         sync_plan_fields(db, plan, fu, doctor_id=doctor_id)
-        if fu.stage in ("NOT_CALLED", "CALLED", "CONSENT_GIVEN", "BOOKED", "DOCTOR_DONE"):
+        if fu.stage in ("NOT_CALLED", "CALLED", "CONSENT_GIVEN", "COMPLETED"):
             fu.stage = "RETEST_RECOMMENDED"
     db.flush()
     return plan
@@ -268,13 +268,13 @@ def accept_bundle(db: Session, followup: Followup, bundle_code: str, doctor_id: 
         plan.window_start = anchor + timedelta(days=int(bundle.get("window_min_days") or 90))
         plan.window_end = anchor + timedelta(days=int(bundle.get("window_max_days") or bundle.get("window_min_days") or 90))
         plan.next_test_date = plan.window_start
-        if followup.retest_status not in ("OVERRIDDEN", "DOCTOR_SET"):
+        if followup.retest_status not in ("OVERRIDDEN", "MANUAL_SET"):
             followup.retest_window_start = plan.window_start
             followup.retest_window_end = plan.window_end
             followup.due_on = plan.window_start
 
     sync_plan_fields(db, plan, followup, rules=rules, doctor_id=doctor_id, bundle_code=bcode)
-    if followup.stage in ("NOT_CALLED", "CALLED", "CONSENT_GIVEN", "BOOKED", "DOCTOR_DONE"):
+    if followup.stage in ("NOT_CALLED", "CALLED", "CONSENT_GIVEN", "COMPLETED"):
         followup.stage = "RETEST_RECOMMENDED"
     db.flush()
 
@@ -410,8 +410,8 @@ def plan_out(db: Session, plan: RetestRecommendation, followup: Followup, *, rol
         {"step": 1, "title": "Next Recommended Test Date", "done": plan.next_test_date is not None,
          "detail": f"{plan.window_start.isoformat() if plan.window_start else ''}" + (f" to {plan.window_end.isoformat()}" if plan.window_end and plan.window_end != plan.window_start else "")},
         {"step": 2, "title": "Reason for Retesting", "done": bool(plan.reason_code), "detail": plan.reason_code},
-        {"step": 3, "title": "Treating Clinician or Approved Protocol", "done": approved,
-         "detail": f"Approved by doctor #{plan.approved_by_doctor_id}" if plan.approved_by_doctor_id else (f"{plan.protocol_code} v{plan.protocol_version}" if approved else "Pending approval")},
+        {"step": 3, "title": "Approved Protocol or Admin Sign-off", "done": approved,
+         "detail": f"Approved by admin #{plan.approved_by_doctor_id}" if plan.approved_by_doctor_id else (f"{plan.protocol_code} v{plan.protocol_version}" if approved else "Pending approval")},
         {"step": 4, "title": "Previous Diagnostic Results", "done": bool(prev_live),
          "detail": f"{len(prev_live)} indicator(s) linked"},
         {"step": 5, "title": "Recommended Tests", "done": bool(tests_out),

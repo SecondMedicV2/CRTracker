@@ -222,7 +222,7 @@ function createSeedStore() {
       },
     ],
     users: [],
-    doctors: [],
+    crm_agents: [],
     notifications: { unread: 0, items: [] },
     settings: {
       caller_can_view_results: false,
@@ -465,8 +465,8 @@ async function getAuthCookies(workerInstance, env) {
   });
   const adminCookie = adminRes.headers.get("set-cookie")?.split(";")[0] || "";
 
-  // 2. Create Doctor user
-  await fetchRoute(workerInstance, env, "POST", "/api/v1/users", {
+  // 2. Verify DOCTOR role is rejected and create CRM Agent (CALLER) user
+  const docRejected = await fetchRoute(workerInstance, env, "POST", "/api/v1/users", {
     cookie: adminCookie,
     body: {
       name: "Dr. Smith",
@@ -475,12 +475,9 @@ async function getAuthCookies(workerInstance, env) {
       role: "DOCTOR",
     },
   });
-  const doctorRes = await fetchRoute(workerInstance, env, "POST", "/api/v1/auth/login", {
-    body: { email: "doctor@secondmedic.com", password: "DoctorPassword123!" },
-  });
-  const doctorCookie = doctorRes.headers.get("set-cookie")?.split(";")[0] || "";
+  assert.strictEqual(docRejected.status, 400);
 
-  // 3. Create Caller user
+  // 3. Create Caller (CRM Agent) user
   await fetchRoute(workerInstance, env, "POST", "/api/v1/users", {
     cookie: adminCookie,
     body: {
@@ -495,7 +492,7 @@ async function getAuthCookies(workerInstance, env) {
   });
   const callerCookie = callerRes.headers.get("set-cookie")?.split(";")[0] || "";
 
-  return { adminCookie, doctorCookie, callerCookie };
+  return { adminCookie, doctorCookie: adminCookie, callerCookie };
 }
 
 // ============================================================================
@@ -1331,26 +1328,28 @@ describe("Tier 4: Real-World Application Scenarios (S1 to S5)", () => {
     assert.strictEqual(csvRes.status, 200);
   });
 
-  it("S3: Household Linkage & PII Redaction Compliance (phone masking for non-admins)", async () => {
+  it("S3: Household Linkage & PII Redaction Compliance (phone masking for CRM agents)", async () => {
     const env = createMockEnv();
-    const { doctorCookie, adminCookie } = await getAuthCookies(worker, env);
+    const { callerCookie, adminCookie } = await getAuthCookies(worker, env);
 
-    // 1. Doctor views Patient 1 -> Phone is masked
-    const docPatRes = await fetchRoute(worker, env, "GET", "/api/v1/patients/1", { cookie: doctorCookie });
-    assert.strictEqual(docPatRes.status, 200);
-    const docPat = await docPatRes.json();
-    assert.strictEqual(docPat.mobile, "XXXXXX0001", "Non-admin must see masked mobile number");
-    assert.ok(docPat.household.some((h) => h.id === 2), "Must link household member Jane Doe");
+    // 1. CRM Agent views follow-ups -> Phone is masked
+    const callerFusRes = await fetchRoute(worker, env, "GET", "/api/v1/followups", { cookie: callerCookie });
+    assert.strictEqual(callerFusRes.status, 200);
+    const callerFus = await callerFusRes.json();
+    const fu1 = callerFus.find((x) => x.patient_id === 1);
+    assert.ok(fu1, "Follow-up for Patient 1 must exist");
+    assert.strictEqual(fu1.mobile, "XXXXXX0001", "CRM agent must see masked mobile number");
 
-    // 2. Admin views Patient 1 -> Phone is unmasked
+    // 2. Admin views Patient 1 -> Phone is unmasked & household linked
     const admPatRes = await fetchRoute(worker, env, "GET", "/api/v1/patients/1", { cookie: adminCookie });
     assert.strictEqual(admPatRes.status, 200);
     const admPat = await admPatRes.json();
     assert.strictEqual(admPat.mobile, "9876500001", "Admin must see unmasked mobile number");
+    assert.ok(admPat.household.some((h) => h.id === 2), "Must link household member Jane Doe");
 
-    // 3. Doctor updates preferences -> Audit log contains field names only
+    // 3. Admin updates preferences -> Audit log contains field names only
     await fetchRoute(worker, env, "PATCH", "/api/v1/patients/1", {
-      cookie: doctorCookie,
+      cookie: adminCookie,
       body: { language: "hi" },
     });
     const auditRes = await fetchRoute(worker, env, "GET", "/api/v1/audit", { cookie: adminCookie });
@@ -1432,7 +1431,7 @@ describe("Tier 4: Real-World Application Scenarios (S1 to S5)", () => {
 
   it("S6: Call card generation, role denials, and caller data privacy compliance", async () => {
     const env = createMockEnv();
-    const { doctorCookie, callerCookie } = await getAuthCookies(worker, env);
+    const { adminCookie, doctorCookie, callerCookie } = await getAuthCookies(worker, env);
 
     const genDenied = await fetchRoute(worker, env, "POST", "/api/v1/followups/1/call-card/generate", { cookie: callerCookie });
     assert.strictEqual(genDenied.status, 403);
@@ -1446,5 +1445,35 @@ describe("Tier 4: Real-World Application Scenarios (S1 to S5)", () => {
     assert.strictEqual(callerCardRes.status, 200);
     const ccBody = await callerCardRes.json();
     assert.ok(ccBody.script);
+
+    // CRM Agent directory + queue + consent + completed outcome
+    const usersList = await (await fetchRoute(worker, env, "GET", "/api/v1/users", { cookie: adminCookie })).json();
+    const callerUser = usersList.find((u) => u.role === "CALLER");
+    const addAgentRes = await fetchRoute(worker, env, "POST", "/api/v1/crm-agents", {
+      cookie: adminCookie,
+      body: { name: "Alice CRM", user_id: callerUser.id, team: "Outbound", languages: ["en", "hi"], in_pilot: true },
+    });
+    assert.strictEqual(addAgentRes.status, 201);
+    const agent = await addAgentRes.json();
+
+    const assignRes = await fetchRoute(worker, env, "PATCH", "/api/v1/followups/1", {
+      cookie: adminCookie,
+      body: { assigned_agent_id: agent.id },
+    });
+    assert.strictEqual(assignRes.status, 200);
+
+    const queueRes = await fetchRoute(worker, env, "GET", "/api/v1/agent/queue", { cookie: callerCookie });
+    assert.strictEqual(queueRes.status, 200);
+    const qRows = await queueRes.json();
+    assert.ok(qRows.some((r) => r.id === 1));
+
+    const consentRes = await fetchRoute(worker, env, "POST", "/api/v1/followups/1/consent", { cookie: callerCookie });
+    assert.strictEqual(consentRes.status, 201);
+    const completeRes = await fetchRoute(worker, env, "POST", "/api/v1/followups/1/calls", {
+      cookie: callerCookie,
+      body: { outcome: "COMPLETED", notes: "Customer agreed to retest" },
+    });
+    assert.strictEqual(completeRes.status, 201);
+    assert.strictEqual((await completeRes.json()).stage, "COMPLETED");
   });
 });

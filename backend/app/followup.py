@@ -11,7 +11,7 @@ from .models import Followup, Order, Patient, PatientBucket, Report, ReportParam
 from .settings_store import get_setting
 from .timeutil import to_ist_date, today_ist
 
-DONE_STAGES = {"DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"}
+DONE_STAGES = {"COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"}
 SEV_RANK = {"": 0, "mild": 1, "moderate": 2, "severe": 3}
 OTHER = {"code": "OTHER", "name": "Other abnormal", "params": [], "interval_days": None, "priority": "ROUTINE", "retest": []}
 
@@ -102,7 +102,7 @@ def collected_date(report: Report, order: Order) -> date:
 
 def build(db: Session, order: Order) -> Followup | None:
     """Create or refresh the follow-up for a READY order. Idempotent; never disturbs a follow-up
-    a caller or doctor has already started."""
+    an agent or admin has already started."""
     if order.status != status.READY or not order.patient_id:
         return None
     report = db.scalar(select(Report).where(Report.order_id == order.id))
@@ -144,8 +144,8 @@ def build(db: Session, order: Order) -> Followup | None:
     _suppress_older(db, order.patient_id, report, fu.abnormal_codes)
     from . import retest as retest_svc
     retest_svc.plan_retest(db, fu, fallback_interval_days=interval, trends=param_trends(db, order.patient_id, report, abn), notify_urgent=False)
-    if not fu.suppressed_reason and (not (fu.priority == "ROUTINE" and fu.retest_tier == "LOW") or fu.retest_status == "DOCTOR_TO_SET" or fu.protocol_tier == "URGENT"):
-        assign.assign(db, fu)  # parked and suppressed cases need no doctor yet
+    if not fu.suppressed_reason and (not (fu.priority == "ROUTINE" and fu.retest_tier == "LOW") or fu.retest_status == "SCHEDULE_PENDING" or fu.protocol_tier == "URGENT"):
+        assign.assign(db, fu)  # parked and suppressed cases need no agent yet
     if fu.protocol_tier == "URGENT" and not fu.suppressed_reason:
         retest_svc.notify_urgent(db, fu)
     from . import journeys as journey_svc

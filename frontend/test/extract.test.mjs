@@ -756,4 +756,13 @@ Total Cholesterol 240 mg/dL <200
     assert.strictEqual(bodyClean.report.status, "READY");
     assert.strictEqual(bodyClean.report.needs_review, false);
   });
+
+  it("test_public_fetch_blocks_internal_cron_even_when_backend_configured", async () => {
+    const proxyEnv = { BACKEND_URL: "https://api.example.com", EDGE_SECRET: "top-secret" };
+    const res = await worker.fetch(
+      new Request("https://crtracker.example.com/api/internal/tick", { method: "POST" }),
+      proxyEnv
+    );
+    assert.strictEqual(res.status, 404);
+  });
 });

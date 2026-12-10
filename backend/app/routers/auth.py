@@ -19,7 +19,7 @@ class Login(BaseModel):
 
 
 def public(u: User):
-    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "active": u.active}
+    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "active": u.active, "myoperator_user_id": u.myoperator_user_id or ""}
 
 
 @router.post("/login")

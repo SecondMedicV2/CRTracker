@@ -14,57 +14,26 @@ API = "/api/v1"
 PUBLIC = {("POST", "/api/v1/auth/login"), ("POST", "/api/v1/auth/logout")}
 SKIP = {"/api/docs", "/api/openapi.json", "/api/docs/oauth2-redirect", "/api/redoc", "/api/health"}
 
-# Routes a CALLER may use (everything else must answer 403). Callers get no clinical data.
+# Routes a CALLER (CRM agent) may use (everything else must answer 403). Callers get no clinical data.
 CALLER_OK = {
-    ("GET", "/api/v1/auth/me"), ("GET", "/api/v1/doctors"), ("GET", "/api/v1/identity-reviews"),
-    ("POST", "/api/v1/identity-reviews/{rid}/decide"), ("GET", "/api/v1/followups"), ("GET", "/api/v1/followups/summary"),
+    ("GET", "/api/v1/auth/me"), ("GET", "/api/v1/crm-agents"), ("GET", "/api/v1/agent/queue"),
+    ("GET", "/api/v1/identity-reviews"), ("POST", "/api/v1/identity-reviews/{rid}/decide"),
+    ("GET", "/api/v1/followups"), ("GET", "/api/v1/followups/summary"),
     ("GET", "/api/v1/followups/{fid}/caller-card"), ("POST", "/api/v1/followups/{fid}/consent"),
-    ("POST", "/api/v1/followups/{fid}/calls"), ("GET", "/api/v1/followups/{fid}/comments"),
-    ("POST", "/api/v1/followups/{fid}/comments"), ("POST", "/api/v1/followups/{fid}/connect-doctor"),
+    ("POST", "/api/v1/followups/{fid}/calls"), ("POST", "/api/v1/followups/{fid}/accept"),
+    ("GET", "/api/v1/followups/{fid}/comments"), ("POST", "/api/v1/followups/{fid}/comments"),
     ("GET", "/api/v1/followups/{fid}/workflow"), ("GET", "/api/v1/notifications"), ("POST", "/api/v1/notifications/read-all"),
     ("GET", "/api/v1/patients/{pid}/relationship"), ("GET", "/api/v1/patients/{pid}/programs"),
     ("GET", "/api/v1/refill-tasks"), ("POST", "/api/v1/refill-schedules/{sid}/confirm"),
     ("GET", "/api/v1/patients/{pid}/referrals"), ("PATCH", "/api/v1/referrals/{rid}"),
     ("GET", "/api/v1/health-hubs"), ("GET", "/api/v1/followups/{fid}/retest-plan"),
-    ("POST", "/api/v1/retest-recommendations/{rid}/book"),
+    ("POST", "/api/v1/retest-recommendations/{rid}/book"), ("POST", "/api/v1/retest-recommendations/{rid}/ordered"),
     ("GET", "/api/v1/followups/{fid}/journey"), ("POST", "/api/v1/followups/{fid}/journey/checkin"),
     ("GET", "/api/v1/care-plans"), ("GET", "/api/v1/care-plans/{code}"), ("POST", "/api/v1/care-plans/enroll"),
     ("GET", "/api/v1/care-plans/enrollments"), ("POST", "/api/v1/care-plans/enrollments/{enrollment_id}/consume"),
     ("GET", "/api/v1/membership-plans"), ("GET", "/api/v1/patients/{pid}/memberships"), ("POST", "/api/v1/memberships/enroll"),
 }
-# Routes a DOCTOR must be refused (admin-only or caller-only work).
-DOCTOR_FORBIDDEN = {
-    ("GET", "/api/v1/users"), ("POST", "/api/v1/users"), ("PATCH", "/api/v1/users/{uid}"), ("POST", "/api/v1/doctors"),
-    ("PUT", "/api/v1/doctors/{did}"), ("GET", "/api/v1/settings"), ("PUT", "/api/v1/settings/{key}"), ("GET", "/api/v1/rules"),
-    ("PUT", "/api/v1/rules/{key}"), ("GET", "/api/v1/audit"), ("POST", "/api/v1/imports/manual"),
-    ("POST", "/api/v1/imports/file/preview"), ("POST", "/api/v1/imports/file"), ("POST", "/api/v1/imports/pull"),
-    ("GET", "/api/v1/imports"), ("GET", "/api/v1/imports/{bid}"), ("DELETE", "/api/v1/imports/{bid}"), ("GET", "/api/v1/orders"),
-    ("DELETE", "/api/v1/orders/{oid}"), ("POST", "/api/v1/orders/{oid}/retry"),
-    ("GET", "/api/v1/identity-reviews"), ("POST", "/api/v1/identity-reviews/{rid}/decide"),
-    ("POST", "/api/v1/identity-reviews/{rid}/unmerge"), ("POST", "/api/v1/followups/recompute"),
-    ("POST", "/api/v1/followups/{fid}/calls"), ("POST", "/api/v1/followups/{fid}/connect-doctor"), ("GET", "/api/v1/dashboard"),
-    ("POST", "/api/v1/patients/{pid}/call"), ("GET", "/api/v1/relationship/summary"),
-    ("GET", "/api/v1/retesting-protocol/summary"),
-    ("POST", "/api/v1/health-hubs"), ("PATCH", "/api/v1/health-hubs/{hid}"),
-    ("GET", "/api/v1/kpis/retesting"), ("GET", "/api/v1/kpis/retesting.csv"),
-    ("GET", "/api/v1/outbound-messages"),
-    ("GET", "/api/v1/care-plans/analytics/revenue"), ("GET", "/api/v1/care-plans/confirms"),
-    ("GET", "/api/v1/relationship/scorecard"),
-    ("GET", "/api/v1/express-nodes"), ("POST", "/api/v1/express-nodes"), ("PATCH", "/api/v1/express-nodes/{node_id}"),
-    ("GET", "/api/v1/corporate-clients"), ("POST", "/api/v1/corporate-clients"), ("PATCH", "/api/v1/corporate-clients/{client_id}"),
-    ("GET", "/api/v1/corporate-billing/statements"),
-    ("GET", "/api/v1/relationship/loop"),
-}
-# Only a doctor may approve a call card, manage conditions/tasks, confirm Day 90, or approve/accept retest plans/bundles; admin gets 403.
-ADMIN_FORBIDDEN = {
-    ("POST", "/api/v1/call-cards/{cid}/approve"),
-    ("POST", "/api/v1/patients/{pid}/conditions"),
-    ("DELETE", "/api/v1/patients/{pid}/conditions/{code}"),
-    ("POST", "/api/v1/clinical-tasks/{tid}/complete"),
-    ("POST", "/api/v1/followups/{fid}/journey/day90-confirm"),
-    ("POST", "/api/v1/retest-recommendations/{rid}/approve"),
-    ("POST", "/api/v1/followups/{fid}/bundles/{bundle_code}/accept"),
-}
+ADMIN_FORBIDDEN = set()
 
 
 def routes():
@@ -90,32 +59,28 @@ def test_caller_matrix(caller):
     assert {(m, p) for m, p in routes() if hit(caller, m, p) != 403} == CALLER_OK
 
 
-def test_doctor_matrix(doctor):
-    assert {(m, p) for m, p in routes() if hit(doctor, m, p) == 403} == DOCTOR_FORBIDDEN
-
-
 def test_admin_matrix(admin):
     assert {(m, p) for m, p in routes() if hit(admin, m, p) == 403} == ADMIN_FORBIDDEN
 
 
 def test_new_routes_must_be_classified():
     """Fails when someone adds a route without deciding who may call it (update the sets above)."""
-    assert len(list(routes())) == 143
+    assert len(list(routes())) == 140
 
 
 # ---- the two leaks the review found ----
-def test_callers_cannot_read_clinical_rule_sets(admin, caller, doctor):
+def test_callers_cannot_read_clinical_rule_sets(admin, caller):
     for key in ("buckets", "reference_ranges", "score_weights", "critical_values", "retest_protocols",
                 "retest_tiers", "clinical_targets", "next_action_rules", "journey_templates", "protocol_bundles",
                 "message_templates"):
         assert caller.get(f"{API}/rules/{key}").status_code == 403
-        assert doctor.get(f"{API}/rules/{key}").status_code == 200
+        assert admin.get(f"{API}/rules/{key}").status_code == 200
 
 
-def test_caller_doctor_list_has_no_phone_or_login(admin, caller, doctor):
-    admin.post(f"{API}/doctors", json={"name": "Dr X", "phone": "0201234567", "user_id": 3, "in_pilot": True})
-    assert set(caller.get(f"{API}/doctors").json()[0]) == {"id", "name", "speciality", "languages", "priority_order", "active"}
-    assert doctor.get(f"{API}/doctors").json()[0]["phone"] == "0201234567"
+def test_caller_agent_list_has_no_phone_or_login(admin, caller):
+    admin.post(f"{API}/crm-agents", json={"name": "Agent X", "phone": "0201234567", "user_id": 2, "in_pilot": True})
+    assert set(caller.get(f"{API}/crm-agents").json()[0]) == {"id", "name", "team", "languages", "priority_order", "active"}
+    assert admin.get(f"{API}/crm-agents").json()[0]["phone"] == "0201234567"
 
 
 # ---- headers, cross-site and error handling ----
@@ -190,8 +155,8 @@ def test_over_long_text_is_a_clear_422_not_a_database_error(admin):
     """SQLite ignores column sizes but PostgreSQL rejects over-long values, so inputs are limited up front."""
     long = "x" * 300
     assert admin.post(f"{API}/users", json={"name": long, "email": "a@x.com", "password": "long-enough-pass", "role": "CALLER"}).status_code == 422
-    assert admin.post(f"{API}/doctors", json={"name": "Dr", "phone": long}).status_code == 422
-    assert admin.post(f"{API}/doctors", json={"name": long}).status_code == 422
+    assert admin.post(f"{API}/crm-agents", json={"name": "Agent", "phone": long}).status_code == 422
+    assert admin.post(f"{API}/crm-agents", json={"name": long}).status_code == 422
     from tests.test_followups import A1C_SEV, fu_of, make
     from app import db as dbmod
     from app.models import Followup

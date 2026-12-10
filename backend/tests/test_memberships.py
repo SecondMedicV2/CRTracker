@@ -36,7 +36,7 @@ def test_eligibility_suggestions():
 
 def test_caller_privacy_masking():
     assert mask_plan_name("CALLER", "H360_CHRONIC", "Health360 Chronic") == "Health360 Care"
-    assert mask_plan_name("DOCTOR", "H360_CHRONIC", "Health360 Chronic") == "Health360 Chronic"
+    assert mask_plan_name("ADMIN", "H360_CHRONIC", "Health360 Chronic") == "Health360 Chronic"
     assert mask_plan_name("CALLER", "H360_PLUS", "Health360 Plus") == "Health360 Plus"
 
 def test_entitlement_consumption(admin):
@@ -53,7 +53,7 @@ def test_entitlement_consumption(admin):
         m_updated = db.get(Membership, mid)
         assert m_updated.entitlements_used["TELECONSULT"] == 1
 
-def test_corporate_statements(admin, doctor, caller):
+def test_corporate_statements(admin, caller):
     with dbmod.SessionLocal() as db:
         seed_memberships(db)
         corp = CorporateClient(name="Corp Health", code="CORPH", pepm_inr=150, covered_members=50)
@@ -75,5 +75,4 @@ def test_corporate_statements(admin, doctor, caller):
     assert st["monthly_total_inr"] == 150
 
     # RBAC checks
-    assert doctor.get("/api/v1/corporate-billing/statements").status_code == 403
     assert caller.get("/api/v1/corporate-billing/statements").status_code == 403

@@ -14,7 +14,7 @@ from .timeutil import IST, to_ist_date, today_ist
 
 NON_AUTO_MODES = {"REQUIRES_INDICATION", "RISK_BASED", "PERSONALIZED", "INDIVIDUALIZED", "DOCTOR_DECIDES"}
 OVERRIDE_REASONS = ("CLINICAL_JUDGMENT", "TREATMENT_CHANGE", "PATIENT_PREFERENCE", "SYMPTOM_URGENCY", "OTHER")
-DONE_STAGES = {"DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"}
+DONE_STAGES = {"COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"}
 TIER_ORDER = {"URGENT": 1, "EARLY": 2, "TREATMENT_RESPONSE": 3, "METABOLIC": 4, "LONG_TERM": 5}
 
 FINDING_DRUG_CLASSES: dict[str, set[str]] = {
@@ -333,10 +333,10 @@ def notify_urgent(db: Session, followup: Followup) -> None:
     plan = dict(followup.retest_plan or {})
     if plan.get("urgent_notified"):
         return
-    recipients = set(assign.doctor_users(db, followup.assigned_doctor_id))
-    recipients.update(u for (u,) in db.execute(select(User.id).where(User.role == "ADMIN", User.active)))
+    recipients = set(assign.agent_users(db, followup.assigned_agent_id))
+    recipients.update(assign.admin_users(db))
     if recipients:
-        assign.notify(db, recipients, "Urgent retest needed (action within 24h)", f"/followups/view?id={followup.id}", urgent=True)
+        assign.notify(db, recipients, "Urgent retest needed (action within 24h)", f"/caller-card/view?id={followup.id}", urgent=True)
         plan["urgent_notified"] = True
         followup.retest_plan = plan
         db.flush()
@@ -435,9 +435,9 @@ def plan_retest(db: Session, followup: Followup, *, state: dict[str, Any] | None
     if not schedules:
         if non_lab_protocols:
             followup.retest_window_start, followup.retest_window_end, followup.reminder_on = None, None, None
-            followup.due_on, followup.retest_status = today, "DOCTOR_TO_SET"
+            followup.due_on, followup.retest_status = today, "SCHEDULE_PENDING"
             plan = {
-                "status": "DOCTOR_TO_SET", "label": "Doctor to set retest date", "source": "CONDITION",
+                "status": "SCHEDULE_PENDING", "label": "Retest date to be scheduled", "source": "CONDITION",
                 "primary_finding": non_lab_protocols[0], "findings": [], "non_lab_protocols": non_lab_protocols,
                 "overridden_findings": sorted(overridden_findings), "default_tests": [],
                 "protocol_tier": protocol_tier, "tier_meta": tmeta,
@@ -468,11 +468,11 @@ def plan_retest(db: Session, followup: Followup, *, state: dict[str, Any] | None
         followup.retest_window_end = None
         followup.reminder_on = None
         followup.due_on = today
-        followup.retest_status = "DOCTOR_TO_SET"
+        followup.retest_status = "SCHEDULE_PENDING"
         default_codes = sorted({t["code"] for t in primary_top["tests"] if not t["optional"] and t["code"] in cat_names})
         _sync_default_recommendation(db, followup, default_codes)
         plan = {
-            "status": "DOCTOR_TO_SET", "label": "Doctor to set retest date",
+            "status": "SCHEDULE_PENDING", "label": "Retest date to be scheduled",
             "source": primary_top.get("source", "FINDING"),
             "primary_finding": primary_top, "findings": schedules, "non_lab_protocols": non_lab_protocols,
             "overridden_findings": sorted(overridden_findings), "default_tests": default_codes,
@@ -548,7 +548,7 @@ def reminder_tick(db: Session, now: datetime | None = None) -> int:
     due = list(db.scalars(
         select(Followup).where(
             Followup.suppressed_reason == "", Followup.stage.notin_(DONE_STAGES),
-            Followup.retest_status.in_(("AUTO_SCHEDULED", "OVERRIDDEN", "DOCTOR_SET")),
+            Followup.retest_status.in_(("AUTO_SCHEDULED", "OVERRIDDEN", "MANUAL_SET")),
             Followup.reminder_on.is_not(None), Followup.reminder_on <= today, Followup.reminder_sent_at.is_(None),
         )
     ))
@@ -571,13 +571,13 @@ def reminder_tick(db: Session, now: datetime | None = None) -> int:
         if caller_ids:
             assign.notify(db, caller_ids, "Retest reminder due", f"/caller-card/view?id={fu.id}")
         sent += 1
-    doc_ids = assign.doctor_users(db)
+    admin_ids = assign.admin_users(db)
     for ms in due_bp:
         ms.last_reminded_on = today
         if caller_ids:
             assign.notify(db, caller_ids, "Home check-in reminder due", "/followups")
-        if doc_ids:
-            assign.notify(db, doc_ids, "Home BP reading reminder due", f"/patients/view?id={ms.patient_id}")
+        if admin_ids:
+            assign.notify(db, admin_ids, "Home BP reading reminder due", f"/patients/view?id={ms.patient_id}")
         sent += 1
     db.commit()
     return sent

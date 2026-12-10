@@ -10,8 +10,8 @@ from ..security import audit, current_user, require
 from ..memberships import seed_memberships, assign_free_membership, mask_plan_name, suggest_memberships, enroll_membership, consume_membership_entitlement
 
 router = APIRouter(tags=["memberships"])
-clinical = require("ADMIN", "DOCTOR", "CALLER")
-doctor_only = require("ADMIN", "DOCTOR")
+clinical = require("ADMIN", "CALLER")
+doctor_only = require("ADMIN")
 admin_only = require("ADMIN")
 
 

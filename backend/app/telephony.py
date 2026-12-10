@@ -6,23 +6,15 @@ import re
 
 import httpx
 
-from .models import Doctor
-
 log = logging.getLogger("telephony")
 
 
 class TelephonyProvider:
-    def dial_info(self, doctor: Doctor) -> dict:
-        raise NotImplementedError
-
     def call_customer(self, customer_phone: str, customer_name: str = "", agent_phone: str = "", followup_id: int | None = None) -> dict:
         raise NotImplementedError
 
 
 class ManualDialer(TelephonyProvider):
-    def dial_info(self, doctor: Doctor) -> dict:
-        return {"mode": "manual", "number": doctor.phone}
-
     def call_customer(self, customer_phone: str, customer_name: str = "", agent_phone: str = "", followup_id: int | None = None) -> dict:
         return {
             "mode": "manual",
@@ -42,14 +34,6 @@ class MyOperatorDialer(TelephonyProvider):
         self.company_id = company_id if company_id is not None else os.getenv("MYOPERATOR_COMPANY_ID", "secondmedic")
         self.caller_id = caller_id if caller_id is not None else os.getenv("MYOPERATOR_CALLER_ID", "")
         self.api_url = os.getenv("MYOPERATOR_API_URL", "https://obd-api.myoperator.co/v1/sdk/outbound/call")
-
-    def dial_info(self, doctor: Doctor) -> dict:
-        return {
-            "mode": "myoperator",
-            "number": doctor.phone,
-            "provider": "MyOperator",
-            "from": "SecondMedic"
-        }
 
     def call_customer(self, customer_phone: str, customer_name: str = "", agent_phone: str = "", followup_id: int | None = None) -> dict:
         clean_num = re.sub(r"[^\d+]", "", customer_phone or "")

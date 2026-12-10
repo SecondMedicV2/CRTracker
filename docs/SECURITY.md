@@ -4,7 +4,7 @@ This is a review by the build team of the code in this repository. It is **not**
 it has **not** been reviewed against Indian data-protection law (DPDP Act 2023): that needs your legal team.
 
 ## What was checked
-- Every API route against every role (anonymous, caller, doctor, admin): `backend/tests/test_security.py` pins the
+- Every API route against every role (anonymous, caller, admin): `backend/tests/test_security.py` pins the
   complete matrix, and fails if someone adds a route without deciding who may call it.
 - Input handling (uploads, search, CSV), session handling, error handling, secrets, logging, exports, dependencies.
 - The running web app in a browser: security headers, and an automated accessibility scan (axe-core) of 17 pages.
@@ -12,8 +12,8 @@ it has **not** been reviewed against Indian data-protection law (DPDP Act 2023):
 ## Problems found and fixed in this phase
 | # | Problem | Fix |
 |---|---|---|
-| 1 | Any logged-in user, **including a caller**, could read the clinical rule sets (normal ranges, bucket rules, score weights, critical values) | Rule sets are now readable by admin and doctor only |
-| 2 | The doctor list gave every caller each doctor's phone number, login id and pilot flag | Callers now get names and languages only. The number appears only through "Connect doctor now" |
+| 1 | Any logged-in user, **including a caller**, could read the clinical rule sets (normal ranges, bucket rules, score weights, critical values) | Rule sets are now readable by admin only |
+| 2 | The CRM agent list exposed internal phone numbers and login IDs to callers | Callers get names, teams, and languages only |
 | 3 | Login took longer for a real email than an unknown one (lets someone discover which emails exist) | One password hash is always computed |
 | 4 | An uploaded Excel file could expand to millions of rows in memory | Read stops after the row limit; uploads are limited to 5 MB while reading |
 | 5 | No defence against another website making a signed-in browser change data | Browser requests that change data must come from the site itself (`ALLOWED_ORIGINS`), on top of SameSite cookies |
@@ -60,6 +60,6 @@ it has **not** been reviewed against Indian data-protection law (DPDP Act 2023):
 - [ ] Encrypt the database disk / use managed encrypted Postgres; encrypted backups.
 - [ ] Back up `FILE_ENCRYPTION_KEY` and `SECRET_KEY` separately from the data.
 - [ ] Legal review of consent wording and data retention (Q16, DPDP Act).
-- [ ] Doctor sign-off on every rule set (Rules screen shows what is pending).
+- [ ] Admin sign-off on every clinical rule set (Rules screen shows what is pending).
 - [ ] Run `pip-audit` / `npm audit`; plan the Next 16 upgrade.
 - [ ] Penetration test.

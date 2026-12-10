@@ -245,7 +245,7 @@ export default function ComparisonPanel({
   const rows: any[] = data.rows || [];
   if (rows.length === 0 && !data.journey) return null;
 
-  const isDoctor = role === "DOCTOR";
+  const isDoctor = role === "ADMIN";
   const abnRows = rows.filter((r) => r.is_abnormal);
   const displayed = filterMode === "abnormal" ? (abnRows.length > 0 ? abnRows : rows) : rows;
 

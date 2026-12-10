@@ -57,7 +57,7 @@ export default function Users() {
         <input className="rounded border p-2" type="email" placeholder="Email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
         <input className="rounded border p-2" type="password" placeholder="Password (10+ chars)" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required />
         <select aria-label="Role" className="rounded border p-2" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
-          <option>ADMIN</option><option>CALLER</option><option>DOCTOR</option>
+          <option value="ADMIN">ADMIN</option><option value="CALLER">CRM Agent</option>
         </select>
         <input aria-label="MyOperator User ID" className="rounded border p-2" placeholder="MyOperator User ID (optional)" maxLength={64}
           value={f.myoperator_user_id} onChange={(e) => setF({ ...f, myoperator_user_id: e.target.value })} />
@@ -73,7 +73,7 @@ export default function Users() {
           <table className="w-full bg-white text-left text-sm shadow">
             <thead><tr><th className="p-2">Name</th><th>Email</th><th>Role</th><th>MyOperator User ID</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{data?.map((u) => (
-              <tr key={u.id} className="border-t"><td className="p-2">{u.name}</td><td>{u.email}</td><td>{u.role}</td>
+              <tr key={u.id} className="border-t"><td className="p-2">{u.name}</td><td>{u.email}</td><td>{u.role === "CALLER" ? "CRM Agent" : u.role}</td>
                 <td className="py-1"><OperatorIdCell key={u.myoperator_user_id || ""} u={u} onSaved={reload} onError={setMsg} /></td>
                 <td>{u.active ? "Active" : "Disabled"}</td>
                 <td><button className="underline" onClick={() => toggle(u)}>{u.active ? "Disable" : "Enable"}</button></td></tr>

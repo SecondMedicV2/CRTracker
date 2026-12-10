@@ -17,10 +17,9 @@ def test_care_plans_seed():
 
 def test_caller_privacy_masking():
     assert mask_plan_name("CALLER", "02", "Prediabetes Care") == "Health Hub care plan 02"
-    assert mask_plan_name("DOCTOR", "02", "Prediabetes Care") == "Prediabetes Care"
     assert mask_plan_name("ADMIN", "03", "Blood Pressure Care") == "Blood Pressure Care"
 
-def test_enrollment_and_state_machine(doctor):
+def test_enrollment_and_state_machine(admin):
     with dbmod.SessionLocal() as db:
         seed_care_plans(db)
         hub = db.scalar(select(HealthHub))
@@ -38,7 +37,7 @@ def test_enrollment_and_state_machine(doctor):
         hub_id = hub.id
 
     # Enroll in Sugar Care (CP02)
-    res = doctor.post("/api/v1/care-plans/enroll", json={
+    res = admin.post("/api/v1/care-plans/enroll", json={
         "patient_id": pat_id,
         "plan_code": "CP02_PREDIABETES",
         "tier": "PLUS",
@@ -51,13 +50,8 @@ def test_enrollment_and_state_machine(doctor):
     enr_id = data["id"]
     assert data["status"] == "ACTIVE"
 
-    # Assess Medical Weight Management (CP06) for eligibility failure
-    with dbmod.SessionLocal() as db:
-        doc = db.scalar(select(User).where(User.role == "DOCTOR"))
-        doc_id = doc.id if doc else 1
-
     # Enroll in CP06
-    res2 = doctor.post("/api/v1/care-plans/enroll", json={
+    res2 = admin.post("/api/v1/care-plans/enroll", json={
         "patient_id": pat_id,
         "plan_code": "CP06_MEDICAL_WEIGHT",
         "tier": "PROGRAMME",
@@ -69,7 +63,7 @@ def test_enrollment_and_state_machine(doctor):
     enr06_id = res2.json()["id"]
 
     # Assess as not eligible
-    assess_res = doctor.post(f"/api/v1/care-plans/enrollments/{enr06_id}/assess", json={
+    assess_res = admin.post(f"/api/v1/care-plans/enrollments/{enr06_id}/assess", json={
         "eligible": False,
         "note_code": "CONTRAINDICATION_PRESENT"
     })
@@ -77,7 +71,7 @@ def test_enrollment_and_state_machine(doctor):
     assert assess_res.json()["status"] == "NOT_ELIGIBLE"
 
     # Consume entitlement
-    consume_res = doctor.post(f"/api/v1/care-plans/enrollments/{enr_id}/consume", json={
+    consume_res = admin.post(f"/api/v1/care-plans/enrollments/{enr_id}/consume", json={
         "entitlement_key": "DIETITIAN_SESSION",
         "units": 1
     })

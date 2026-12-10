@@ -39,13 +39,13 @@ def test_no_pii_in_provider_input(admin):
     assert len(data["results"]) == 2
 
 
-def test_template_provider_end_to_end_produces_valid_insight(admin, doctor):
+def test_template_provider_end_to_end_produces_valid_insight(admin):
     oid = make([A1C_SEV, LDL], name="Synthetic Test Patient", mobile="9888800001")
     with dbmod.SessionLocal() as db:
         rep = db.scalar(select(Report).where(Report.order_id == oid))
         rid = rep.id
 
-    res = doctor.get(f"{API}/reports/{rid}/insight")
+    res = admin.get(f"{API}/reports/{rid}/insight")
     assert res.status_code == 200
     insight = res.json()
     assert insight["status"] == "DRAFT"
@@ -107,9 +107,9 @@ def test_validator_rejects_hallucinations_and_forbidden_caller_text():
     assert any("forbidden word 'diabetes'" in e for e in errs4)
 
 
-def test_critical_rule_forces_urgent_priority(admin, doctor):
-    # Add doctor-approved critical rule: Haemoglobin < 9.0 g/dL
-    cr_res = doctor.post(f"{API}/critical-rules", json={
+def test_critical_rule_forces_urgent_priority(admin):
+    # Add admin-approved critical rule: Haemoglobin < 9.0 g/dL
+    cr_res = admin.post(f"{API}/critical-rules", json={
         "marker": "Haemoglobin",
         "comparator": "<",
         "threshold": 9.0,
@@ -131,7 +131,7 @@ def test_critical_rule_forces_urgent_priority(admin, doctor):
             p.unit = "g/dL"
         db.commit()
 
-    ins_res = doctor.post(f"{API}/reports/{rid}/insight/regenerate")
+    ins_res = admin.post(f"{API}/reports/{rid}/insight/regenerate")
     assert ins_res.status_code == 200
     insight = ins_res.json()
     assert insight["content"]["doctor_connect"]["priority"] == "URGENT"
@@ -142,7 +142,7 @@ def test_critical_rule_forces_urgent_priority(admin, doctor):
     admin.patch(f"{API}/critical-rules/{rule_id}", json={"active": False})
 
 
-def test_role_checks_caller_cannot_see_draft_or_values(admin, doctor, caller):
+def test_role_checks_caller_cannot_see_draft_or_values(admin, caller):
     oid = make([A1C_SEV], name="Role Patient", mobile="9666600001")
     with dbmod.SessionLocal() as db:
         rep = db.scalar(select(Report).where(Report.order_id == oid))
@@ -158,9 +158,9 @@ def test_role_checks_caller_cannot_see_draft_or_values(admin, doctor, caller):
     assert caller.patch(f"{API}/reports/{rid}/insight", json={"overview": "hacked"}).status_code == 403
     assert caller.post(f"{API}/critical-rules", json={"marker": "HB", "comparator": "<", "threshold": 5, "unit": "g/dL"}).status_code == 403
 
-    # 3. Doctor generates and approves
-    doctor.get(f"{API}/reports/{rid}/insight")  # generates draft
-    appr = doctor.post(f"{API}/reports/{rid}/insight/approve")
+    # 3. Admin generates and approves
+    admin.get(f"{API}/reports/{rid}/insight")  # generates draft
+    appr = admin.post(f"{API}/reports/{rid}/insight/approve")
     assert appr.status_code == 200
     assert appr.json()["status"] == "APPROVED"
 
@@ -174,26 +174,26 @@ def test_role_checks_caller_cannot_see_draft_or_values(admin, doctor, caller):
     assert "doctor_connect" in data["content"]
 
 
-def test_doctor_workflow_edit_regenerate_and_queue_reorder(admin, doctor):
+def test_admin_workflow_edit_regenerate_and_queue_reorder(admin):
     oid = make([A1C_SEV], name="Doc Flow", mobile="9555500003")
     with dbmod.SessionLocal() as db:
         rep = db.scalar(select(Report).where(Report.order_id == oid))
         rid = rep.id
 
     # View generates draft
-    d1 = doctor.get(f"{API}/reports/{rid}/insight").json()
+    d1 = admin.get(f"{API}/reports/{rid}/insight").json()
     assert d1["status"] == "DRAFT"
 
     # Edit overview inline
-    patched = doctor.patch(f"{API}/reports/{rid}/insight", json={"overview": "Doctor modified clinical overview."}).json()
-    assert patched["content"]["overview"] == "Doctor modified clinical overview."
+    patched = admin.patch(f"{API}/reports/{rid}/insight", json={"overview": "Admin modified clinical overview."}).json()
+    assert patched["content"]["overview"] == "Admin modified clinical overview."
 
     # Regenerate
-    regen = doctor.post(f"{API}/reports/{rid}/insight/regenerate").json()
+    regen = admin.post(f"{API}/reports/{rid}/insight/regenerate").json()
     assert regen["status"] == "DRAFT"
 
     # Approve
-    approved = doctor.post(f"{API}/reports/{rid}/insight/approve").json()
+    approved = admin.post(f"{API}/reports/{rid}/insight/approve").json()
     assert approved["status"] == "APPROVED"
     assert approved["approved_by"] is not None
 

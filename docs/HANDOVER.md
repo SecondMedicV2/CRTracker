@@ -1,7 +1,7 @@
 # CRTracker handover guide
 
-Report Intelligence + Doctor Follow-Up CRM. Reads patients' blood-test reports, finds who is due a follow-up, prepares a
-Call Card (retest scope, doctor script, caller script), and runs the caller and doctor workflow around it.
+Report Intelligence + CRM Agent Follow-Up Tracker. Reads patients' blood-test reports, finds who is due a follow-up, prepares a
+Call Card (retest scope and caller-safe script), and runs the CRM agent calling and follow-up workflow around it.
 Status of every promised feature: `ACCEPTANCE.md`. Risks and security: `SECURITY.md`. Why things work the way they do: `DECISIONS.md`.
 Questions still waiting for an answer: `OPEN_QUESTIONS.md`.
 
@@ -9,7 +9,7 @@ Questions still waiting for an answer: `OPEN_QUESTIONS.md`.
 | Part | What it is |
 |---|---|
 | `backend/` | Python (FastAPI) service: the API, plus the background worker. SQLAlchemy + Alembic. 128 automated tests (also run on PostgreSQL). |
-| `frontend/` | Next.js website (admin, caller and doctor screens). Talks to the API through the same address (`/api`). |
+| `frontend/` | Next.js website (admin and CRM agent screens). Talks to the API through the same address (`/api`). |
 | `docs/` | This guide and the decision, security, acceptance and question logs. |
 | `backend/scripts/loadtest.py` | Load test (500 / 2,000 orders). |
 | `backend/app/privacy.py` | Export or erase one patient's data on request. |
@@ -44,29 +44,27 @@ See `.env.example` for every key, with comments. The important ones:
 - `COOKIE_SECURE=true` and `ALLOWED_ORIGINS=<your site address>` once it is on HTTPS.
 - `LAB_PROVIDER`: `mock` (made-up reports) until the Thyrocare connection is finished. `LLM_PROVIDER`: `template` (no AI).
 
-Business settings (no restart needed) are on the **Settings** screen: pull time (07:00 IST), attempt limits, doctor timeouts (4 h escalation / 24 h routine),
-pilot mode, whether callers can see results (off), whether callers need doctor-approved scripts (off), company name spoken in scripts, and MyOperator click-to-call credentials.
+Business settings (no restart needed) are on the **Settings** screen: pull time (07:00 IST), attempt limits, CRM agent timeouts (4 h escalation / 24 h routine),
+pilot mode, whether CRM agents (`CALLER`) can see results (off), company name spoken in scripts, and MyOperator click-to-call credentials.
 Admins can start a call from a patient detail page; the app blocks patients marked "Do not call" and confirms before sending the request. The API token is masked in Settings responses.
 Set the MyOperator company ID, API token, and outbound virtual number in Settings before calling. Live calls incur provider usage and should only be tested against a number you control.
 
 ## 4. Who does what
 | Role | Screens |
 |---|---|
-| **Admin** | Dashboard, import orders, orders, reports, patients, duplicate review, follow-ups, users, doctors, rules, settings, audit log |
-| **Caller** | Follow-ups (their queue), caller card (script, consent, outcome, booking, comments, escalation request, connect doctor), duplicate review. **No clinical data.** |
-| **Doctor** | My queue, follow-ups and Call Card (edit/approve), reports, patients, trends, notifications |
+| **Admin** | Dashboard, import orders, orders, reports, patients, duplicate review, follow-ups, agent queue, users, CRM agents, rules, settings, audit log |
+| **CRM Agent (`CALLER`)** | Follow-ups, agent queue, caller card (script, consent, outcome, retest/care-plan booking, comments, escalation request), duplicate review. **No clinical data** (unless explicitly enabled). |
 
 ## 5. Day-to-day
 1. Orders arrive by pasting IDs, uploading CSV/XLSX, or the daily pull at the set time (mock lab only for now).
 2. The worker fetches, reads and flags each report, links it to a patient (or asks a person to confirm a possible duplicate), and creates the follow-up.
 3. Admin watches **Dashboard → "Needs attention"**: failed downloads (Retry on the Orders screen), reports needing review (fix on the Reports screen), duplicate checks waiting.
-4. Callers work **Follow-ups**; doctors work **My queue**. Unaccepted cases move to the next doctor automatically.
-5. Doctors approve Call Cards (optional unless the setting requires it) and record outcomes and test recommendations.
+4. CRM agents work **Agent queue** / **Follow-ups** and record outcomes (`COMPLETED`, callbacks, retest recommendations/orders). Unaccepted cases cascade to the next eligible CRM agent automatically.
 
-## 6. Medical content: must be signed off by a doctor
+## 6. Clinical rules: must be signed off by an admin
 Normal ranges, bucket rules, severity cut-offs, score weights, script wording and the forbidden-word lists are **starter content** in the **Rules** screen.
-Each shows "pending sign-off" until a doctor presses *Record doctor sign-off*. Any edit creates a new version that needs sign-off again.
-The critical-values table is **empty on purpose**; no hypertension bucket exists. Do not use for real patients until a doctor has reviewed everything.
+Each shows "pending sign-off" until an admin presses *Record admin sign-off*. Any edit creates a new version that needs sign-off again.
+The critical-values table is **empty on purpose**. Do not use for real patients until an admin/clinical owner has reviewed everything.
 
 ## 7. Operations
 - **Backups:** back up the database and the `STORAGE_DIR` folder together, plus the two keys, separately and encrypted.
@@ -87,5 +85,5 @@ Work not done: the single-report upload screen (AC17), real Thyrocare adapter, P
 ## 9. Where things live in the code
 `app/routers/*` the API · `app/pipeline.py` fetch→read→flag→patient→follow-up · `app/analysis.py` flagging · `app/extract.py` reading/validation ·
 `app/identity.py` duplicate check · `app/followup.py` buckets, due date, score · `app/callcard.py` + `app/llm.py` Call Card and its safety checks ·
-`app/assign.py` doctor assignment and cascade · `app/worker.py` background loop · `app/labs/` lab connections · `app/seed_*.py` starter medical content ·
+`app/assign.py` CRM agent assignment and cascade · `app/worker.py` background loop · `app/labs/` lab connections · `app/seed_*.py` starter clinical rules ·
 `frontend/app/(admin)/*` screens · `backend/tests/` tests (start with `test_security.py` to see who can do what).

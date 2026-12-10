@@ -44,7 +44,7 @@ def fresh_db():
     Base.metadata.create_all(dbmod.engine)
     security._fails.clear()
     with dbmod.SessionLocal() as db:
-        for name, role in (("Ada", "ADMIN"), ("Cal", "CALLER"), ("Doc", "DOCTOR")):
+        for name, role in (("Ada", "ADMIN"), ("Cal", "CALLER")):
             db.add(User(name=name, email=f"{name.lower()}@x.com", role=role, password_hash=hash_password(PW)))
         db.commit()
         seed(db)
@@ -65,8 +65,3 @@ def admin():
 @pytest.fixture
 def caller():
     return client_as("cal@x.com")
-
-
-@pytest.fixture
-def doctor():
-    return client_as("doc@x.com")

@@ -9,7 +9,7 @@ from app.models import AuditLog, Followup, ImportBatch, Notification, Order, Rep
 from app.seed_data import CONDITION_PROTOCOLS, RETEST_PROTOCOLS, TEST_CATALOGUE
 from app.timeutil import today_ist
 from tests.test_followups import A1C_SEV, PSA, fu_of, make
-from tests.test_workflow import doctor as make_doctor
+from tests.test_workflow import crm_agent as make_agent
 
 
 API = "/api/v1"
@@ -61,10 +61,10 @@ def test_retest_catalogue_and_protocol_seed(admin):
 
 def test_all_10_findings_windows_and_variants():
     today = today_ist()
-    # 1. LOW_VITD default -> DOCTOR_TO_SET; indicated -> 56-84d, reminder Day 60
+    # 1. LOW_VITD default -> SCHEDULE_PENDING; indicated -> 56-84d, reminder Day 60
     oid, _, _ = _make_report([("VITAMIN_D", "Vitamin D", 12.0, "LOW", "moderate", 40.0)], mobile="9500000001")
     f = fu_of(oid)
-    assert f.retest_status == "DOCTOR_TO_SET" and f.retest_window_start is None
+    assert f.retest_status == "SCHEDULE_PENDING" and f.retest_window_start is None
     with dbmod.SessionLocal() as db:
         fu = db.get(Followup, f.id)
         anchor = today - timedelta(days=5)
@@ -90,10 +90,10 @@ def test_all_10_findings_windows_and_variants():
         assert p_chg["primary_finding"]["variant_when"] == "treatment_changed"
         assert fu.retest_window_start == chg + timedelta(days=90)
 
-    # 3. HIGH_CHOLESTEROL: individualized -> DOCTOR_TO_SET; statin/change -> 28-84d, reminder Day 30
+    # 3. HIGH_CHOLESTEROL: individualized -> SCHEDULE_PENDING; statin/change -> 28-84d, reminder Day 30
     oid3, _, _ = _make_report([("LDL", "LDL", 190.0, "HIGH", "moderate", 25.0)], mobile="9500000003")
     f3 = fu_of(oid3)
-    assert f3.retest_status == "DOCTOR_TO_SET"
+    assert f3.retest_status == "SCHEDULE_PENDING"
     with dbmod.SessionLocal() as db:
         fu = db.get(Followup, f3.id)
         anchor = today - timedelta(days=3)
@@ -103,10 +103,10 @@ def test_all_10_findings_windows_and_variants():
         assert fu.retest_window_end == anchor + timedelta(days=84)
         assert fu.reminder_on == anchor + timedelta(days=30)
 
-    # 4. HIGH_TSH: individualized -> DOCTOR_TO_SET; levothyroxine change -> 42-56d, reminder Day 45
+    # 4. HIGH_TSH: individualized -> SCHEDULE_PENDING; levothyroxine change -> 42-56d, reminder Day 45
     oid4, _, _ = _make_report([("TSH", "TSH", 12.0, "HIGH", "moderate", 50.0)], mobile="9500000004")
     f4 = fu_of(oid4)
-    assert f4.retest_status == "DOCTOR_TO_SET"
+    assert f4.retest_status == "SCHEDULE_PENDING"
     with dbmod.SessionLocal() as db:
         fu = db.get(Followup, f4.id)
         anchor = today - timedelta(days=1)
@@ -115,9 +115,9 @@ def test_all_10_findings_windows_and_variants():
         assert fu.retest_window_end == anchor + timedelta(days=56)
         assert fu.reminder_on == anchor + timedelta(days=45)
 
-    # 5. LOW_HB: doctor decides -> DOCTOR_TO_SET; on iron -> 14-28d, reminder Day 14
+    # 5. LOW_HB: manual schedule -> SCHEDULE_PENDING; on iron -> 14-28d, reminder Day 14
     oid5, _, _ = _make_report([("HEMOGLOBIN", "Hb", 9.5, "LOW", "moderate", 20.0)], mobile="9500000005")
-    assert fu_of(oid5).retest_status == "DOCTOR_TO_SET"
+    assert fu_of(oid5).retest_status == "SCHEDULE_PENDING"
     with dbmod.SessionLocal() as db:
         fu = db.get(Followup, fu_of(oid5).id)
         anchor = today - timedelta(days=2)
@@ -126,13 +126,13 @@ def test_all_10_findings_windows_and_variants():
         assert fu.retest_window_end == anchor + timedelta(days=28)
         assert fu.reminder_on == anchor + timedelta(days=14)
 
-    # 6. HIGH_CREATININE: always RISK_BASED -> DOCTOR_TO_SET even when diabetes present
+    # 6. HIGH_CREATININE: always RISK_BASED -> SCHEDULE_PENDING even when diabetes present
     oid6, _, _ = _make_report([("CREATININE", "Creatinine", 2.4, "HIGH", "severe", 80.0), A1C_SEV], mobile="9500000006")
-    assert fu_of(oid6).retest_status == "DOCTOR_TO_SET"
+    assert fu_of(oid6).retest_status == "SCHEDULE_PENDING"
 
-    # 7. ABNORMAL_LFT: first report -> DOCTOR_DECIDES; mild + stable_abnormal -> 14-28d
+    # 7. ABNORMAL_LFT: first report -> SCHEDULE_PENDING; mild + stable_abnormal -> 14-28d
     oid7, _, _ = _make_report([("SGPT", "SGPT", 58.0, "HIGH", "mild", 5.0)], days_ago=40, name="Lata Lft", mobile="9500000007")
-    assert fu_of(oid7).retest_status == "DOCTOR_TO_SET"
+    assert fu_of(oid7).retest_status == "SCHEDULE_PENDING"
     oid7b, _, _ = _make_report([("SGPT", "SGPT", 58.0, "HIGH", "mild", 5.0)], days_ago=10, name="Lata Lft", mobile="9500000007")
     f7b = fu_of(oid7b)
     assert f7b.retest_status == "AUTO_SCHEDULED"
@@ -146,27 +146,29 @@ def test_all_10_findings_windows_and_variants():
         p8 = retest.plan_retest(db, fu, detected=["OBESITY_METABOLIC"])
         assert p8["status"] == "AUTO_SCHEDULED" and fu.retest_window_start == (today - timedelta(days=10)) + timedelta(days=90)
 
-    # 9. MULTI_CHRONIC alone -> DOCTOR_TO_SET; MULTI_CHRONIC + HIGH_HBA1C + LOW_HB -> earliest (LOW_HB 14-28d) & lists all
+    # 9. MULTI_CHRONIC alone -> SCHEDULE_PENDING; MULTI_CHRONIC + HIGH_HBA1C + LOW_HB -> earliest (LOW_HB 14-28d) & lists all
     with dbmod.SessionLocal() as db:
         fu = db.get(Followup, f2.id)
         p_mc = retest.plan_retest(db, fu, detected=["MULTI_CHRONIC"])
-        assert p_mc["status"] == "DOCTOR_TO_SET"
+        assert p_mc["status"] == "SCHEDULE_PENDING"
         p_combo = retest.plan_retest(db, fu, detected=["HIGH_HBA1C", "MULTI_CHRONIC", "NORMAL_WITH_RISK"])
         assert p_combo["status"] == "AUTO_SCHEDULED" and len(p_combo["findings"]) == 3
 
 
-def test_medicine_and_manual_anchors_doctor_queue_override_and_fallback(admin, doctor):
-    make_doctor(admin, "Dr One")
+def test_medicine_and_manual_anchors_agent_queue_override_and_fallback(admin, caller):
+    make_agent(admin, "Agent One")
     today = today_ist()
     oid, pid, _ = _make_report([("LDL", "LDL", 185.0, "HIGH", "moderate", 20.0)], mobile="9511100001")
     fid = fu_of(oid).id
-    q = doctor.get(f"{API}/doctor/queue").json()
+    q = admin.get(f"{API}/agent/queue").json()
     q_item = next(x for x in q if x["id"] == fid)
-    assert q_item["retest_status"] == "DOCTOR_TO_SET" and q_item["retest_label"] == "Doctor to set retest date"
+    assert q_item["retest_status"] == "SCHEDULE_PENDING" and q_item["retest_label"] == "Retest date to be scheduled"
+    cal_q_item = next(x for x in caller.get(f"{API}/agent/queue").json() if x["id"] == fid)
+    assert cal_q_item["retest_label"] == "Retest due"
 
     # Adding Page 5 statin auto-computes 28-84d window from started_on
     anchor = today - timedelta(days=4)
-    r = doctor.post(f"{API}/patients/{pid}/medicines", json={"medicine_code": "ATORVASTATIN", "started_on": anchor.isoformat()})
+    r = admin.post(f"{API}/patients/{pid}/medicines", json={"medicine_code": "ATORVASTATIN", "started_on": anchor.isoformat()})
     assert r.status_code == 201
     fu_row = admin.get(f"{API}/followups/{fid}").json()
     assert fu_row["retest_status"] == "AUTO_SCHEDULED"
@@ -177,13 +179,13 @@ def test_medicine_and_manual_anchors_doctor_queue_override_and_fallback(admin, d
     oid_hb, _, _ = _make_report([("HEMOGLOBIN", "Hb", 9.0, "LOW", "moderate", 25.0)], mobile="9511100002")
     fid_hb = fu_of(oid_hb).id
     hb_anchor = today - timedelta(days=2)
-    r_patch = doctor.patch(f"{API}/followups/{fid_hb}", json={"treatment_anchor_on": hb_anchor.isoformat()}).json()
+    r_patch = admin.patch(f"{API}/followups/{fid_hb}", json={"treatment_anchor_on": hb_anchor.isoformat()}).json()
     assert r_patch["retest_status"] == "AUTO_SCHEDULED"
     assert r_patch["retest_window_start"] == (hb_anchor + timedelta(days=14)).isoformat()
 
     # Override date requires valid reason_code and logs audit without PII
-    assert doctor.post(f"{API}/followups/{fid}/retest-override", json={"window_start": (today + timedelta(days=5)).isoformat(), "reason_code": ""}).status_code == 422
-    ov = doctor.post(f"{API}/followups/{fid}/retest-override", json={
+    assert admin.post(f"{API}/followups/{fid}/retest-override", json={"window_start": (today + timedelta(days=5)).isoformat(), "reason_code": ""}).status_code == 422
+    ov = admin.post(f"{API}/followups/{fid}/retest-override", json={
         "window_start": (today + timedelta(days=5)).isoformat(),
         "window_end": (today + timedelta(days=10)).isoformat(),
         "reason_code": "CLINICAL_JUDGMENT",
@@ -199,7 +201,7 @@ def test_medicine_and_manual_anchors_doctor_queue_override_and_fallback(admin, d
     assert f_psa.retest_status == "FALLBACK" and f_psa.due_on == today
 
 
-def test_ist_boundary_caller_isolation_and_reminder_tick(admin, caller, doctor):
+def test_ist_boundary_caller_isolation_and_reminder_tick(admin, caller):
     # 2026-01-10T20:00:00Z is 2026-01-11 01:30 IST
     utc_dt = datetime(2026, 1, 10, 20, 0, 0, tzinfo=timezone.utc)
     oid, _, _ = _make_report([A1C_SEV], collected_utc=utc_dt, mobile="9522200001")

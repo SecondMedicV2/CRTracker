@@ -4,11 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
 
-const List = ({ title, items }: { title: string; items: string[] }) => items.length > 0 ? (
-  <div><div className="font-medium">{title}</div><ul className="list-disc pl-5">{items.map((x, i) => <li key={i}>{x}</li>)}</ul></div>
-) : null;
-
-export default function CallCard({ fid, role }: { fid: string; role: string }) {
+export default function CallCard({ fid }: { fid: string; role?: string }) {
   const { data: c, error, reload } = useApi<any>(`/followups/${fid}/call-card`);
   const [msg, setMsg] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -23,7 +19,6 @@ export default function CallCard({ fid, role }: { fid: string; role: string }) {
     </section>
   );
   const b = c.content;
-  const s = b.doctor_script || {};
 
   return (
     <section className="space-y-4 rounded bg-white p-4 text-sm shadow print:shadow-none">
@@ -32,12 +27,9 @@ export default function CallCard({ fid, role }: { fid: string; role: string }) {
         <div className="flex gap-2 print:hidden">
           <button className="underline" onClick={generate}>Regenerate</button>
           <button className="underline" onClick={() => window.print()}>Print</button>
-          {role === "DOCTOR" && !c.approved && c.validation_status === "VALID" && (
-            <button className="rounded bg-slate-900 px-3 py-1 text-white" onClick={() => run(api(`/call-cards/${c.id}/approve`, { method: "POST" }))}>Approve</button>
-          )}
         </div>
       </div>
-      <div className={c.approved ? "text-green-700" : "text-amber-700"}>{c.label} · {c.language} · {c.model}</div>
+      <div className={c.validation_status === "VALID" ? "text-green-700" : "text-amber-700"}>{c.label} · {c.language} · {c.model}</div>
       {c.notice && <div role="alert" className="rounded border border-amber-400 bg-amber-50 p-2">{c.notice}</div>}
       {c.validation_status !== "VALID" && (
         <div role="alert" className="rounded border border-red-400 bg-red-50 p-2">Needs review: {(c.validation_errors ?? []).join("; ")}</div>
@@ -64,21 +56,7 @@ export default function CallCard({ fid, role }: { fid: string; role: string }) {
       )}
 
       <details open>
-        <summary className="cursor-pointer font-medium">Doctor script</summary>
-        <div className="mt-2 space-y-2">
-          <p>{s.opening}</p>
-          <List title="Findings" items={s.scientific_talking_points ?? []} />
-          <List title="Discussion points" items={s.discussion_points ?? []} />
-          <List title="Questions to ask" items={s.questions_to_ask ?? []} />
-          <List title="Counselling" items={s.counselling_points ?? []} />
-          <List title="Tests to suggest" items={s.tests_to_suggest ?? []} />
-          <List title="Red flags" items={s.red_flags ?? []} />
-          <p>{s.closing} {s.next_followup_suggestion}</p>
-        </div>
-      </details>
-
-      <details>
-        <summary className="cursor-pointer font-medium">Caller script (what the caller will read)</summary>
+        <summary className="cursor-pointer font-medium">CRM Agent script (what the agent will read)</summary>
         <div className="mt-2 space-y-1">
           {["opening", "identity_check", "free_followup_pitch", "consent_request", "slot_offer", "urgent_symptom_protocol", "closing"].map((k) => (
             <p key={k}><span className="text-slate-500">{k.replaceAll("_", " ")}:</span> {b.caller_script?.[k] ?? ""}</p>

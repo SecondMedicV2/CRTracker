@@ -11,7 +11,7 @@ from ..security import audit, current_user, require
 
 router = APIRouter(tags=["journeys"])
 admin = require("ADMIN")
-clinical = require("ADMIN", "DOCTOR")
+clinical = require("ADMIN")
 
 
 def _fu(db: Session, fid: int) -> Followup:

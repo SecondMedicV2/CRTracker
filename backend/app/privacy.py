@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from . import storage
 from .config import env
 from .db import SessionLocal
-from .models import (Appointment, CallCard, CallLog, CareJourney, CareTouchpoint, ClinicalTask, Comment, Consent, FamilyLink,
+from .models import (CallCard, CallLog, CareJourney, CareTouchpoint, ClinicalTask, Comment, Consent, FamilyLink,
                      Followup, HealthProfile, HomeReading, HomeVisit, IdentityReview, JourneyStep, MonitoringSchedule,
                      Notification, Order, OutboundMessage, Patient, PatientBucket, PatientMedication, ProgramRecommendation, Referral,
                      RefillSchedule, Report, ReportParameter, RetestRecommendation)
@@ -86,7 +86,6 @@ def export_patient(db: Session, pid: int) -> dict:
             "consents": [plain(c) for c in rows(Consent, Consent.patient_id, x["patients"])],
             "calls": [plain(c) for c in rows(CallLog, CallLog.followup_id, x["followups"])],
             "comments": [plain(c) for c in rows(Comment, Comment.followup_id, x["followups"])],
-            "appointments": [plain(a) for a in rows(Appointment, Appointment.followup_id, x["followups"])],
             "retest_recommendations": retest_recs,
             "care_touchpoints": [plain(t) for t in rows(CareTouchpoint, CareTouchpoint.patient_id, x["patients"])],
             "care_journeys": [plain(c) for c in cj_rows],
@@ -114,12 +113,12 @@ def erase_patient(db: Session, pid: int) -> dict:
 
     for o in x["orders"]:  # the stored (encrypted) lab report files
         storage.delete(o.report_path)
-    links = [f"/followups/view?id={f}" for f in fids] + [f"/patients/view?id={p}" for p in pids]
+    links = [f"/followups/view?id={f}" for f in fids] + [f"/caller-card/view?id={f}" for f in fids] + [f"/patients/view?id={p}" for p in pids]
     if links:  # notification texts/links tied to the patient
         wipe("notifications", delete(Notification).where(Notification.link.in_(links)))
     if fids:
         for name, model in (("call_cards", CallCard), ("calls", CallLog), ("comments", Comment),
-                            ("appointments", Appointment), ("retest_recommendations", RetestRecommendation)):
+                            ("retest_recommendations", RetestRecommendation)):
             wipe(name, delete(model).where(model.followup_id.in_(fids)))
     wipe("outbound_messages", delete(OutboundMessage).where(OutboundMessage.patient_id.in_(pids)))
     cj_ids = list(db.scalars(select(CareJourney.id).where(CareJourney.patient_id.in_(pids))))

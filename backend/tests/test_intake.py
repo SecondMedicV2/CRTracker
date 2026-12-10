@@ -135,11 +135,10 @@ def test_scheduler_pulls_once_per_day_after_configured_time():
     assert len(orders()) > 0
 
 
-def test_intake_is_admin_only(caller, doctor):
-    for c in (caller, doctor):
-        assert c.post(f"{API}/imports/manual", json={"text": "A1"}).status_code == 403
-        assert c.get(f"{API}/orders").status_code == 403
-        assert c.post(f"{API}/imports/pull", json={"start": "2026-10-01", "end": "2026-10-01"}).status_code == 403
+def test_intake_is_admin_only(caller):
+    assert caller.post(f"{API}/imports/manual", json={"text": "A1"}).status_code == 403
+    assert caller.get(f"{API}/orders").status_code == 403
+    assert caller.post(f"{API}/imports/pull", json={"start": "2026-10-01", "end": "2026-10-01"}).status_code == 403
 
 
 def test_pull_time_must_be_hh_mm(admin):

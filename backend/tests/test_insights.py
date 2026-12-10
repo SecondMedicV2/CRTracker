@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app import db as dbmod
 from app.models import ReportParameter
 from tests.test_followups import A1C, A1C_SEV, LDL, fu_of, make
-from tests.test_workflow import doctor as make_doctor
+from tests.test_workflow import crm_agent as make_agent
 from tests.test_workflow import new_fu
 
 API = "/api/v1"
@@ -76,35 +76,34 @@ def test_parameter_list_puts_abnormal_tests_first(admin):
     assert params[0]["abnormal"] == 1 and params[0]["count"] == 1
 
 
-def test_trend_access_and_audit(admin, caller, doctor):
+def test_trend_access_and_audit(admin, caller):
     pid = patient_with_history(admin, [(100, 6.0, "HIGH")])
     assert caller.get(f"{API}/trends/{pid}", params={"codes": "HBA1C"}).status_code == 403  # callers never see results
     assert caller.get(f"{API}/trends/{pid}/parameters").status_code == 403
-    assert doctor.get(f"{API}/trends/{pid}", params={"codes": "HBA1C"}).status_code == 200
+    assert admin.get(f"{API}/trends/{pid}", params={"codes": "HBA1C"}).status_code == 200
     assert ("view", "trend") in [(a["action"], a["entity"]) for a in admin.get(f"{API}/audit").json()]
 
 
 # ---------------- dashboard ----------------
-def test_dashboard_counts_funnel_and_rates(admin, caller, doctor):
-    make_doctor(admin, "Dr One")
+def test_dashboard_counts_funnel_and_rates(admin, caller):
+    make_agent(admin, "Agent One")
     a, b, c = new_fu(), new_fu(), new_fu(params=(A1C,), days_ago=0)  # c is parked (low potential)
     admin.post(f"{API}/imports/manual", json={"text": "X1 X2"})  # two queued orders
     for f in (a, b):
         caller.post(f"{API}/followups/{f}/consent")
-    slot = (date.today() + timedelta(days=3)).isoformat() + "T10:00:00"
-    caller.post(f"{API}/followups/{a}/calls", json={"outcome": "BOOKED", "slot_start": slot})
+    caller.post(f"{API}/followups/{a}/calls", json={"outcome": "COMPLETED", "retest_codes": ["HBA1C"]})
     caller.post(f"{API}/followups/{b}/calls", json={"outcome": "NOT_REACHABLE"})
     d = admin.get(f"{API}/dashboard").json()
     assert d["orders"]["imported"] >= 5 and d["orders"]["by_status"]["QUEUED"] == 2 and d["orders"]["reports_ready"] == 3
     assert d["results"] == {"normal": 0, "abnormal": 3}
-    assert d["calls"]["made"] == 2 and d["calls"]["bookings"] == 1 and d["calls"]["by_outcome"] == {"BOOKED": 1, "NOT_REACHABLE": 1}
+    assert d["calls"]["made"] == 2 and d["calls"]["agent_calls_completed"] == 1 and d["calls"]["by_outcome"] == {"COMPLETED": 1, "NOT_REACHABLE": 1}
     assert d["calls"]["consent_rate_pct"] == 100  # both followups that were called had consent
     steps = {s["step"]: s["count"] for s in d["funnel"]}
-    assert steps == {"Follow-ups created": 3, "Called": 2, "Consent given": 2, "Booked": 1, "Doctor call done": 0,
-                     "Retest recommended": 0, "Retest ordered": 0}
+    assert steps == {"Follow-ups created": 3, "Called": 2, "Consent given": 2, "Completed": 1,
+                     "Retest recommended": 1, "Retest ordered": 0}
     assert d["followups_due"]["parked"] == 1 and d["followups_due"]["overdue"] >= 1
     assert d["patients_per_bucket"]["DIABETES"] == 3
-    assert d["doctors"][0]["name"] == "Dr One" and d["doctors"][0]["upcoming_bookings"] == 1 and d["doctors"][0]["open_cases"] >= 1
+    assert d["crm_agents"][0]["name"] == "Agent One" and d["crm_agents"][0]["open_cases"] >= 1
     assert d["needs_attention"] == {"failed_fetch": 0, "failed_extract": 0, "needs_review": 0, "pending_identity": 0}
 
 
@@ -118,9 +117,8 @@ def test_dashboard_date_filter_and_validation(admin):
     assert admin.get(f"{API}/dashboard", params={"from": "nope"}).status_code == 422
 
 
-def test_dashboard_is_admin_only(caller, doctor):
+def test_dashboard_is_admin_only(caller):
     assert caller.get(f"{API}/dashboard").status_code == 403
-    assert doctor.get(f"{API}/dashboard").status_code == 403
 
 
 def test_dashboard_flags_orders_needing_attention(admin):
@@ -135,7 +133,7 @@ def test_dashboard_flags_orders_needing_attention(admin):
 
 
 # ---------------- exports ----------------
-def test_followup_csv_export_is_safe_and_audited(admin, caller, doctor):
+def test_followup_csv_export_is_safe_and_audited(admin, caller):
     new_fu(name="=HYPERLINK(\"http://x\")")
     new_fu(name="Normal Nora", mobile="9666600001")
     r = admin.get(f"{API}/exports/followups.csv")
@@ -144,7 +142,7 @@ def test_followup_csv_export_is_safe_and_audited(admin, caller, doctor):
     assert lines[0].startswith("Follow-up,Patient,Mobile,Due") and len(lines) == 3
     assert "'=HYPERLINK" in r.text and ",=HYPERLINK" not in r.text and '"=HYPERLINK' not in r.text  # no live formula in a cell
     assert caller.get(f"{API}/exports/followups.csv").status_code == 403
-    assert doctor.get(f"{API}/exports/followups.csv", params={"view": "overdue"}).status_code == 200
+    assert admin.get(f"{API}/exports/followups.csv", params={"view": "overdue"}).status_code == 200
     assert admin.get(f"{API}/exports/followups.csv", params={"view": "nope"}).status_code == 422
     assert ("export", "followups") in [(a["action"], a["entity"]) for a in admin.get(f"{API}/audit").json()]
 

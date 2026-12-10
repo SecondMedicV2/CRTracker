@@ -30,6 +30,6 @@
     // Set to the real backend address once it is hosted (no trailing slash).
     "BACKEND_URL": ""
   },
-  // Every 2 minutes: wake the backend and let it do its background work. (Free plan allows cron triggers.)
-  "triggers": { "crons": ["*/2 * * * *"] }
+  // Every 2 hours: wake the backend and let it do its background work. (Free plan allows cron triggers.)
+  "triggers": { "crons": ["0 */2 * * *"] }
 }

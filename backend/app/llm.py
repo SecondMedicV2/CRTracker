@@ -13,18 +13,18 @@ class LLMError(Exception):
     pass
 
 
-INSIGHT_SYSTEM_PROMPT = """You write draft AI report insights for a doctor at CRTracker, who reviews and edits them before anything reaches a caller or patient. You receive de-identified lab results that were already classified against printed ranges.
+INSIGHT_SYSTEM_PROMPT = """You write draft AI report insights for a clinical operations admin at CRTracker, who reviews and edits them before anything reaches a CRM agent or patient. You receive de-identified lab results that were already classified against printed ranges.
 
 Rules:
-- Do not diagnose disease, name a clinical condition the patient "has", prescribe or suggest medication, supplements or doses, or set testing intervals. Say "outside the laboratory's printed range" and "worth discussing with the doctor".
+- Do not diagnose disease, name a clinical condition the patient "has", prescribe or suggest medication, supplements or doses, or set testing intervals. Say "outside the laboratory's printed range" and "worth reviewing with their treating clinician".
 - Refer to results ONLY by their "ref". Never mention a value, test or range that is not in the input.
 - overview: 2-4 short sentences in plain language: what was tested, how many results are outside the printed ranges, what needs manual review. Never call the report normal: results inside the printed ranges do not by themselves mean the patient is healthy.
 - defects: one entry per flagged or abnormal result: ref, marker, status, severity, what_it_measures, explanation (plain sentence relative to printed range), related_refs (refs of other results in input that point the same way), priority (HIGH/MEDIUM/LOW).
 - suggestions:
-  - doctor_discussion: clinical discussion points (symptoms, diet, medicines, prior tests).
-  - caller_questions: questions for a non-medical caller to ask (symptom inquiry, report receipt). MUST contain NO digits, NO disease names, and NO drug names.
+  - doctor_discussion: review points (symptoms, diet, medicines, prior tests).
+  - caller_questions: questions for a non-medical CRM agent to ask (symptom inquiry, report receipt). MUST contain NO digits, NO disease names, and NO drug names.
   - clarifications_for_doctor: notes on missing ranges, unit ambiguities, or interim tests.
-- doctor_connect: priority MUST be either "PRIORITY" or "ROUTINE" (you can NEVER set URGENT; urgent review is decided only by doctor-approved critical rules), source="ai", reason (one sentence), connect_within_hours (integer).
+- doctor_connect: priority MUST be either "PRIORITY" or "ROUTINE" (you can NEVER set URGENT; urgent review is decided only by approved critical rules), source="ai", reason (one sentence), connect_within_hours (integer).
 - future: monitoring_tests (codes from recommended list only), suggested_window_days (integer or null), trend_notes (plain observations from history), watch_markers (codes of tests to watch).
 - red_flag_protocol: protocol for urgent warning symptoms (chest pain, breathlessness at rest, fainting, heavy bleeding, confusion) directing patient to immediate care.
 - limitations: note that reference ranges represent population statistics and require clinical correlation.
@@ -63,7 +63,7 @@ class TemplateProvider(LLMProvider):
 
     def generate(self, data: dict, templates: dict) -> dict:
         t = templates[data["language"]]
-        d, c = t["doctor"], t["caller"]
+        d, c = t.get("doctor", {}), t["caller"]
         tests = [x["name"] for x in data["recommended"]]
         test_phrase = ", ".join(tests)
         interval = data["followup"]["interval_days"]
@@ -71,8 +71,9 @@ class TemplateProvider(LLMProvider):
                      "trend_vs_previous": _trend(a["trend_vs_previous"])} for a in data["abnormal"]]
         fill = {"age": data["age"], "lab": data["lab"], "report_age_text": data["report_age_text"],
                 "report_date": data["report_date"], "interval_days": interval, "tests": test_phrase}
+        rationale_tpl = d.get("rationale", "Follows up the {bucket} finding from the report dated {report_date}; repeat about {interval_days} days after the original test.")
         recs = [{"test_code": r["code"], "name": r["name"], "priority": i + 1,
-                 "rationale": d["rationale"].format(bucket=r["bucket"], **fill)} for i, r in enumerate(data["recommended"])]
+                 "rationale": rationale_tpl.format(bucket=r["bucket"], **fill)} for i, r in enumerate(data["recommended"])]
         tier = data["score"]["tier"]
         return {
             "schema_version": "1.0", "language": data["language"],
@@ -83,19 +84,12 @@ class TemplateProvider(LLMProvider):
                        "reasons": [r for b in data["buckets"] for r in b["reasons"]], "recommended_tests": recs, "not_needed": [],
                        "ideal_window": data["ideal_window"],
                        "confidence": "high" if tier == "HIGH" else "medium" if tier == "MEDIUM" else "low"},
-            "doctor_script": {
-                "opening": d["opening"].format(**fill), "discussion_points": list(d["discussion_points"]),
-                "scientific_talking_points": [d["finding"].format(**{**f, "trend": _trend_word(f["trend_vs_previous"])}) for f in findings],
-                "questions_to_ask": list(d["questions_to_ask"]), "counselling_points": list(d["counselling_points"]),
-                "tests_to_suggest": [d["test_line"].format(name=r["name"], rationale=r["rationale"]) for r in recs],
-                "red_flags": list(d["red_flags"]), "closing": d["closing"], "next_followup_suggestion": d["next_followup"].format(**fill)},
             "caller_script": {
                 "opening": c["opening"], "identity_check": c["identity_check"],
                 "free_followup_pitch": c["free_followup_pitch"].format(tests=test_phrase or "health check"),
                 "consent_request": c["consent_request"], "slot_offer": c["slot_offer"],
                 "objection_handling": list(c["objection_handling"]), "do_not_say": list(c["do_not_say"]),
                 "urgent_symptom_protocol": c["urgent_symptom_protocol"], "closing": c["closing"]},
-            "needs_doctor_review": True,
         }
 
     def generate_insight(self, data: dict) -> dict:
@@ -107,11 +101,11 @@ def _trend_word(t: str) -> str:
     return {"none": "no earlier result"}.get(t, t)
 
 
-SYSTEM_PROMPT = """You write a doctor follow-up "call card" as ONE JSON object and nothing else.
+SYSTEM_PROMPT = """You write a CRM follow-up "call card" as ONE JSON object and nothing else.
 Rules: use ONLY numbers, dates, test names and codes that appear in the input; never invent values.
 recommended_tests may only use codes from input.recommended. The caller_script is for a non-medical
-caller: it must contain NO diagnosis, NO disease names, NO lab values, NO digits, NO interpretation and NO
-medicine names; it only pitches the free doctor follow-up, takes consent and offers a slot. Keep the
+CRM agent: it must contain NO diagnosis, NO disease names, NO lab values, NO digits, NO interpretation and NO
+medicine names; it only pitches the follow-up test/care review, takes consent and offers scheduling options. Keep the
 placeholders {patient_name}, {caller_name}, {company} exactly as written. Write in input.language.
 Follow the exact shape of input.template_example and the style of input.templates."""
 

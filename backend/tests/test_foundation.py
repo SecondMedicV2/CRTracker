@@ -15,12 +15,13 @@ def test_requires_login():
     assert client_as().get(f"{API}/users").status_code == 401
 
 
-def test_role_gates(caller, doctor, admin):
+def test_role_gates(caller, admin):
     assert caller.get(f"{API}/users").status_code == 403
-    assert doctor.get(f"{API}/audit").status_code == 403
+    assert caller.get(f"{API}/audit").status_code == 403
     assert caller.put(f"{API}/settings/pilot_mode", json={"value": True}).status_code == 403
     assert admin.get(f"{API}/users").status_code == 200
-    assert caller.get(f"{API}/doctors").status_code == 200  # any signed-in user
+    assert caller.get(f"{API}/crm-agents").status_code == 200  # any signed-in user
+    assert admin.post(f"{API}/users", json={"name": "D", "email": "d@x.com", "password": "longenough123", "role": "DOCTOR"}).status_code == 422
 
 
 def test_admin_creates_user_and_cannot_lock_self_out(admin):
@@ -40,14 +41,14 @@ def test_settings_default_and_typed_update(admin):
     assert set(admin.get(f"{API}/settings").json()) == set(SETTING_DEFAULTS)
 
 
-def test_rules_seeded_pending_then_versioned_and_signoff(admin, doctor):
+def test_rules_seeded_pending_then_versioned_and_signoff(admin):
     rules = {r["key"]: r for r in admin.get(f"{API}/rules").json()}
     assert "buckets" in rules and all(r["pending_signoff"] for r in rules.values())
     assert admin.get(f"{API}/rules/critical_values").json()["data"] == []  # never invented
     assert {"HYPERTENSION", "BONE"} <= {b["code"] for b in admin.get(f"{API}/rules/buckets").json()["data"]}
     v2 = admin.put(f"{API}/rules/buckets", json={"data": []}).json()
     assert v2["version"] == 2 and v2["pending_signoff"]
-    s = doctor.post(f"{API}/rules/buckets/signoff").json()
+    s = admin.post(f"{API}/rules/buckets/signoff").json()
     assert s["pending_signoff"] is False and s["version"] == 2
     assert admin.put(f"{API}/rules/buckets", json={"data": [1]}).json()["pending_signoff"]  # edit resets sign-off
 

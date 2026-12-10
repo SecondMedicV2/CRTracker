@@ -327,7 +327,7 @@ def mask_plan_name(role: str, plan_number: str, name_en: str) -> str:
         return f"Health Hub care plan {plan_number}"
     return name_en
 
-def assess_enrollment(db, enrollment_id: int, doctor_id: int, eligible: bool, note_code: str = ""):
+def assess_enrollment(db, enrollment_id: int, user_id: int, eligible: bool, note_code: str = ""):
     enr = db.get(PlanEnrollment, enrollment_id)
     if not enr:
         raise ValueError("Enrollment not found")
@@ -336,13 +336,13 @@ def assess_enrollment(db, enrollment_id: int, doctor_id: int, eligible: bool, no
     if plan and plan.code == "CP06_MEDICAL_WEIGHT" and not eligible:
         enr.status = "NOT_ELIGIBLE"
         enr.eligibility_note_code = note_code or "NOT_ELIGIBLE_FOR_MEDICAL_TREATMENT"
-        enr.assessed_by_doctor_id = doctor_id
+        enr.assessed_by_user_id = user_id
         enr.assessed_on = datetime.now(timezone.utc)
         db.commit()
         return enr
 
-    enr.status = "DOCTOR_ASSESSED"
-    enr.assessed_by_doctor_id = doctor_id
+    enr.status = "ASSESSED"
+    enr.assessed_by_user_id = user_id
     enr.assessed_on = datetime.now(timezone.utc)
     enr.eligibility_note_code = note_code
     db.commit()

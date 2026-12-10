@@ -10,8 +10,8 @@ from ..security import audit, current_user, require
 from ..care_plans import mask_plan_name, assess_enrollment, enroll_patient, consume_entitlement
 
 router = APIRouter(tags=["care_plans"])
-clinical = require("ADMIN", "DOCTOR", "CALLER")
-doctor_only = require("ADMIN", "DOCTOR")
+clinical = require("ADMIN", "CALLER")
+doctor_only = require("ADMIN")
 admin_only = require("ADMIN")
 
 
@@ -172,7 +172,7 @@ class AssessIn(BaseModel):
 @router.post("/care-plans/enrollments/{enrollment_id}/assess")
 def post_assess(enrollment_id: int, body: AssessIn, request: Request, db: Session = Depends(get_db), me: User = Depends(doctor_only)):
     try:
-        enr = assess_enrollment(db, enrollment_id, doctor_id=me.id, eligible=body.eligible, note_code=body.note_code)
+        enr = assess_enrollment(db, enrollment_id, user_id=me.id, eligible=body.eligible, note_code=body.note_code)
     except ValueError as err:
         raise HTTPException(422, str(err))
     audit(db, request, me.id, "assess", "plan_enrollment", enr.id)

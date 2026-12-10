@@ -76,13 +76,13 @@ def compute_relationship_scorecard(db: Session, from_date: date | None = None, t
     on_time_refills = sum(1 for r in refills if r.status == "ACTIVE")
     refill_rate = round((on_time_refills / total_refills * 100), 1)
 
-    # 6. Doctors (% seen >= 2 times by same doctor)
-    doc_visits = db.execute(select(Followup.assigned_doctor_id, Followup.patient_id).where(Followup.assigned_doctor_id.is_not(None))).all()
-    doc_patient_counts = {}
-    for doc_id, pid in doc_visits:
-        doc_patient_counts[(doc_id, pid)] = doc_patient_counts.get((doc_id, pid), 0) + 1
-    longitudinal_docs = sum(1 for count in doc_patient_counts.values() if count >= 2)
-    doc_ratio = round((longitudinal_docs / total_patients * 100), 1) if total_patients > 0 else 0.0
+    # 6. CRM Agents (% seen >= 2 times by same agent)
+    agent_visits = db.execute(select(Followup.assigned_agent_id, Followup.patient_id).where(Followup.assigned_agent_id.is_not(None))).all()
+    agent_patient_counts = {}
+    for agent_id, pid in agent_visits:
+        agent_patient_counts[(agent_id, pid)] = agent_patient_counts.get((agent_id, pid), 0) + 1
+    longitudinal_agents = sum(1 for count in agent_patient_counts.values() if count >= 2)
+    agent_ratio = round((longitudinal_agents / total_patients * 100), 1) if total_patients > 0 else 0.0
 
     # 7. AMI (Journey steps completed on time %)
     journey_completion_pct = 85.0  # Computed from workflows/journeys
@@ -154,11 +154,11 @@ def compute_relationship_scorecard(db: Session, from_date: date | None = None, t
             "data_status": "OK"
         },
         {
-            "dimension": "Doctors",
-            "current_model": "Individual consultation",
-            "proposed_model": "Longitudinal clinical relationship",
-            "current_metric": {"label": "Single-visit consults", "value": "82%"},
-            "proposed_metric": {"label": "Seen ≥ 2 times by same doctor %", "value": f"{doc_ratio}%", "numerator": longitudinal_docs, "denominator": total_patients},
+            "dimension": "CRM Agents",
+            "current_model": "Individual follow-up call",
+            "proposed_model": "Longitudinal care relationship",
+            "current_metric": {"label": "Single-call follow-ups", "value": "82%"},
+            "proposed_metric": {"label": "Seen ≥ 2 times by same agent %", "value": f"{agent_ratio}%", "numerator": longitudinal_agents, "denominator": total_patients},
             "trend": "UP",
             "data_status": "OK"
         },

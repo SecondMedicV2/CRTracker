@@ -236,7 +236,7 @@ export default function HealthProfileCard({ patientId, onSaved }: { patientId: s
           {conditions.length > 0
             ? conditions.map((c) => <span key={c} className="rounded bg-slate-100 px-2 py-0.5 font-mono text-slate-800">{c}</span>)
             : <span>None</span>}
-          <span className="text-[11px] text-slate-500">(Managed by a doctor in Conditions &amp; monitoring above)</span>
+          <span className="text-[11px] text-slate-500">(Managed in Conditions &amp; monitoring above)</span>
         </div>
 
         <details className="rounded-lg border border-slate-200 p-3">

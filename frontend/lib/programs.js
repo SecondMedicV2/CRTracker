@@ -13,7 +13,7 @@ export const STAGES = [
   "ONGOING_MONITORING",
 ];
 
-export const DONE_STAGES = new Set(["DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"]);
+export const DONE_STAGES = new Set(["COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"]);
 
 export const DEFAULT_CARE_SERVICES = [
   { code: "DIETITIAN_PLAN", name: "Dietitian nutrition plan", stage: "EATING_WELL", default_amount_inr: 999 },
@@ -1210,8 +1210,8 @@ export function syncTouchpointsInStore(store, patientId, todayIso = todayIstStr(
     add("DIAGNOSTICS", "report", r.id, r.collected_on || todayIso, "LAB_REPORT");
   }
   for (const f of (store.followups || []).filter((f) => f.patient_id === patientId)) {
-    if (["DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED"].includes(f.stage)) {
-      add("CONSULTATIONS", "followup", f.id, (f.created_at || todayIso).slice(0, 10), "DOCTOR_CONSULT");
+    if (["COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED"].includes(f.stage)) {
+      add("CONSULTATIONS", "followup", f.id, (f.created_at || todayIso).slice(0, 10), "AGENT_FOLLOWUP");
     }
     for (const b of f.buckets || []) {
       add("CHRONIC_CONDITIONS", "patient_bucket", `${f.report_id}-${b}`, (f.created_at || todayIso).slice(0, 10), b);

@@ -14,7 +14,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 
 function ReportViewInner({ id }: { id: string }) {
   const role = useContext(RoleContext);
-  const isClinician = role === "ADMIN" || role === "DOCTOR";
+  const isClinician = role === "ADMIN";
   const { data: r, error, reload } = useApi<any>(`/reports/${id}`);
   const [msg, setMsg] = useState("");
   const [extracting, setExtracting] = useState(false);

@@ -12,7 +12,7 @@ from ..settings_store import get_setting
 from ..telephony import MyOperatorDialer
 
 router = APIRouter(tags=["patients"])
-clinical = require("ADMIN", "DOCTOR")
+clinical = require("ADMIN")
 reviewer = require("ADMIN", "CALLER")  # caller resolves on the call, admin from the queue (Part 9.5)
 admin = require("ADMIN")
 

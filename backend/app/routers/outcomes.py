@@ -1,4 +1,4 @@
-"""Report-to-outcome loop: RED/AMBER/GREEN triage, the doctor clearance that unlocks plan sales, and outcome metrics."""
+"""Report-to-outcome loop: RED/AMBER/GREEN triage, the admin clearance that unlocks plan sales, and outcome metrics."""
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -10,8 +10,6 @@ from ..models import Followup, User
 from ..security import audit, require
 
 router = APIRouter(tags=["outcomes"])
-doctor_admin = require("ADMIN", "DOCTOR")
-doctor_only = require("DOCTOR")
 admin_only = require("ADMIN")
 
 
@@ -23,15 +21,15 @@ def _fu(db: Session, fid: int) -> Followup:
 
 
 @router.get("/followups/{fid}/triage")
-def get_triage(fid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(doctor_admin)):
+def get_triage(fid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(admin_only)):
     fu = _fu(db, fid)
     audit(db, request, me.id, "view", "followup_triage", fu.id)
     return outcomes.triage_out(fu)
 
 
 @router.post("/followups/{fid}/clear")
-def post_clear(fid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(doctor_only)):
-    """A doctor has spoken to / reviewed the patient: plan sales are allowed again for this result."""
+def post_clear(fid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(admin_only)):
+    """An admin has reviewed the patient: plan sales are allowed again for this result."""
     fu = outcomes.clear_followup(db, _fu(db, fid), me.id)
     audit(db, request, me.id, "clear", "followup", fu.id)
     return outcomes.triage_out(fu)

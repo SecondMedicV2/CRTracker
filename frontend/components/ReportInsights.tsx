@@ -75,7 +75,7 @@ export default function ReportInsights({ reportId }: { reportId: number | string
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const isClinician = (role === "ADMIN" || role === "DOCTOR") && !ins?.caller_safe;
+  const isClinician = role === "ADMIN" && !ins?.caller_safe;
 
   useEffect(() => {
     if (ins?.content?.overview) {
@@ -88,7 +88,7 @@ export default function ReportInsights({ reportId }: { reportId: number | string
       return (
         <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
           <p className="font-medium text-slate-800">Report insights</p>
-          <p className="mt-1">Insights for this report are pending doctor review and approval.</p>
+          <p className="mt-1">Insights for this report are pending admin review and approval.</p>
         </section>
       );
     }
@@ -126,7 +126,7 @@ export default function ReportInsights({ reportId }: { reportId: number | string
       return (
         <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
           <p className="font-medium text-slate-800">Report insights</p>
-          <p className="mt-1">Insights for this report are pending doctor review and approval.</p>
+          <p className="mt-1">Insights for this report are pending admin review and approval.</p>
         </section>
       );
     }
@@ -251,12 +251,12 @@ export default function ReportInsights({ reportId }: { reportId: number | string
           </h2>
           {isDraft && (
             <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-              AI draft – doctor review required
+              AI draft – admin review required
             </span>
           )}
           {isApproved && (
             <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
-              Doctor approved
+              Admin approved
             </span>
           )}
           {isRejected && (

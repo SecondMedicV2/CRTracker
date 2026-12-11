@@ -51,8 +51,8 @@ export default function Followups() {
       <header>
         <h1 className="text-xl font-semibold">{isCaller ? "Calling queue" : "Follow-ups"}</h1>
         <p className="mt-1 text-sm text-slate-600">{isCaller
-          ? "Contact customers after their lab reports, record call outcomes, and arrange a doctor follow-up."
-          : "Review follow-up cases, monitor outreach, and see which customers need a doctor."}</p>
+          ? "Contact customers after their lab reports, record call outcomes, and book follow-up tests or care plans."
+          : "Review follow-up cases, monitor CRM outreach, and manage agent assignments."}</p>
       </header>
       {counts.error && <RequestState loading={false} error={counts.error} retry={counts.reload} />}
       <div role="group" aria-label="Follow-up views" className="flex flex-wrap gap-2 text-sm">
@@ -86,8 +86,8 @@ export default function Followups() {
           <table className="w-full bg-white text-left text-sm shadow">
             <thead><tr><th className="p-2">{isCaller ? "Customer" : "Patient"}</th><th>Urgency</th><th>Due</th><th>Report age</th><th>Priority</th><th>Status</th><th>{full ? "Deficits / Findings" : "Retest"}</th>{canOpenCallWorkspace && <th>Call workspace</th>}{full && <><th>Retest window</th><th>Buckets</th><th>Potential</th></>}</tr></thead>
             <tbody>{data?.map((f) => {
-              const winLabel = f.retest_status === "DOCTOR_TO_SET"
-                ? (full ? "Doctor to set retest date" : "Retest due")
+              const winLabel = f.retest_status === "SCHEDULE_PENDING"
+                ? (full ? "Retest date to be scheduled" : "Retest due")
                 : f.retest_window_start
                   ? `${new Date(`${String(f.retest_window_start).slice(0, 10)}T00:00:00+05:30`).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })}${f.retest_window_end && f.retest_window_end !== f.retest_window_start ? ` \u2192 ${new Date(`${String(f.retest_window_end).slice(0, 10)}T00:00:00+05:30`).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })}` : ""}`
                   : "";
@@ -128,8 +128,8 @@ export default function Followups() {
                 {full && (
                   <>
                     <td className="text-xs">
-                      {f.retest_status === "DOCTOR_TO_SET" ? (
-                        <span className="inline-block rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-900">Doctor to set retest date</span>
+                      {f.retest_status === "SCHEDULE_PENDING" ? (
+                        <span className="inline-block rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-900">Retest date to be scheduled</span>
                       ) : (
                         <span>{winLabel || "\u2014"}</span>
                       )}

@@ -143,7 +143,7 @@ export default function ConditionsMonitoringCard({
 }) {
   const { data, error, reload } = useApi<any>(`/patients/${patientId}/conditions?k=${refreshKey}`);
   const testCatRule = useApi<any>("/rules/test_catalogue");
-  const isDoctor = role === "DOCTOR";
+  const isDoctor = role === "ADMIN";
 
   const [addCode, setAddCode] = useState("DIABETES_STABLE");
   const [addStage, setAddStage] = useState("");
@@ -152,7 +152,7 @@ export default function ConditionsMonitoringCard({
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
 
-  if (role !== "DOCTOR" && role !== "ADMIN") return null;
+  if (role !== "ADMIN") return null;
   if (error) return <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>;
   if (!data) return <p role="status" className="text-sm text-slate-500">Loading conditions & monitoring…</p>;
 
@@ -275,11 +275,6 @@ export default function ConditionsMonitoringCard({
         </form>
       </div>
 
-      {!isDoctor && (
-        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          View-only for admins: only a doctor can confirm, change stage, or remove conditions.
-        </p>
-      )}
       {msg && <p role="alert" className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700">{msg}</p>}
 
       {suggested.length > 0 && (

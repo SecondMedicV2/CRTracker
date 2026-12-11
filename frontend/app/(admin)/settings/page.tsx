@@ -13,7 +13,7 @@ type SettingMeta = {
 const SETTINGS_MAP: Record<string, SettingMeta> = {
   company_name: {
     label: "Company / Clinic Name",
-    description: "Organization name used in patient scripts, doctor handoffs, and outgoing caller templates.",
+    description: "Organization name used in patient scripts and outgoing CRM caller templates.",
     category: "General & Organization"
   },
   default_language: {
@@ -83,7 +83,7 @@ const SETTINGS_MAP: Record<string, SettingMeta> = {
   },
   callcard_lead_days: {
     label: "Call Card Pre-generation Lead Time (Days)",
-    description: "Days prior to follow-up due date to pre-generate AI doctor and caller scripts.",
+    description: "Days prior to follow-up due date to pre-generate AI CRM caller scripts.",
     category: "Calling & Follow-up Protocols"
   },
   yearly_reengagement: {
@@ -93,18 +93,18 @@ const SETTINGS_MAP: Record<string, SettingMeta> = {
   },
   timeout_escalation_hours: {
     label: "Escalation SLA Timeout (Hours)",
-    description: "Maximum response window for urgent doctor reviews before escalating to supervisor.",
-    category: "Clinical SLAs & Pilot Settings"
+    description: "Maximum response window for urgent cases before escalating/reassigning to the next CRM agent.",
+    category: "Calling SLAs & Pilot Settings"
   },
   timeout_routine_hours: {
     label: "Routine Case SLA Timeout (Hours)",
-    description: "Standard response window for routine follow-up doctor reviews.",
-    category: "Clinical SLAs & Pilot Settings"
+    description: "Standard response window for routine follow-ups before cascading to the next CRM agent.",
+    category: "Calling SLAs & Pilot Settings"
   },
   pilot_mode: {
-    label: "Pilot Mode (Restrict to Pilot Doctors)",
-    description: "When active, incoming follow-up cases are assigned only to doctors enrolled in the pilot.",
-    category: "Clinical SLAs & Pilot Settings"
+    label: "Pilot Mode (Restrict to Pilot CRM Agents)",
+    description: "When active, incoming follow-up cases are assigned only to CRM agents enrolled in the pilot.",
+    category: "Calling SLAs & Pilot Settings"
   },
   care_services: {
     label: "Care Loop Service Catalogue (JSON)",

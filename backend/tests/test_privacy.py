@@ -10,7 +10,7 @@ from app.config import env
 from app.models import (AuditLog, CallCard, CallLog, Comment, Consent, Followup, Notification, Order, Patient, PatientBucket,
                         Report, ReportParameter)
 from tests.test_followups import A1C_SEV, LDL, fu_of, make
-from tests.test_workflow import doctor as make_doctor
+from tests.test_workflow import crm_agent as make_agent
 from tests.test_workflow import new_fu
 
 API = "/api/v1"
@@ -36,7 +36,7 @@ def patient_with_activity(admin, caller, name, mobile):
 
 
 def test_export_has_everything_including_the_decrypted_mobile(admin, caller, tmp_path):
-    make_doctor(admin, "Dr One")
+    make_agent(admin, "Agent One")
     pid, fid, _ = patient_with_activity(admin, caller, "Asha Rao", "9876501234")
     out = tmp_path / "p.json"
     privacy.main(["export", str(pid), "--out", str(out)])
@@ -50,7 +50,7 @@ def test_export_has_everything_including_the_decrypted_mobile(admin, caller, tmp
 
 
 def test_erase_removes_the_patient_and_everything_linked_but_not_others(admin, caller):
-    make_doctor(admin, "Dr One")
+    make_agent(admin, "Agent One")
     pid, fid, path = patient_with_activity(admin, caller, "Asha Rao", "9876501234")
     other_pid, other_fid, other_path = patient_with_activity(admin, caller, "Bimal Das", "9123400000")
     assert Path(env.storage_dir, path).exists()

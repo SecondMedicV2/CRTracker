@@ -9,14 +9,14 @@ from .. import assign, compare as compare_svc, followup as fu_svc, journeys, ret
 from .. import status
 from ..analysis import load_rules
 from ..db import get_db
-from ..models import Doctor, Followup, MonitoringSchedule, Order, Patient, PatientBucket, Report, User
+from ..models import CrmAgent, Followup, MonitoringSchedule, Order, Patient, PatientBucket, Report, User
 from ..security import audit, current_user, require
 from ..settings_store import get_setting
 from ..timeutil import to_ist_date, today_ist
 from .patients import mobile_out
 
 router = APIRouter(tags=["followups"])
-staff = require("ADMIN", "DOCTOR")
+staff = require("ADMIN")
 admin = require("ADMIN")
 DONE = fu_svc.DONE_STAGES
 VIEWS = ["queue", "due_tomorrow", "due_this_week", "next_30_days", "overdue", "escalations", "low_potential", "done"]
@@ -40,7 +40,7 @@ def conditions(view: str):
 
 
 def can_see_results(user: User, db: Session) -> bool:
-    return user.role in ("ADMIN", "DOCTOR") or get_setting(db, "caller_can_view_results")
+    return user.role == "ADMIN" or get_setting(db, "caller_can_view_results")
 
 
 def row(f: Followup, p: Patient, r: Report, user: User, full: bool, tmap: dict | None = None, has_monitoring: bool = False, has_comparison: bool = False) -> dict:
@@ -52,7 +52,7 @@ def row(f: Followup, p: Patient, r: Report, user: User, full: bool, tmap: dict |
         else:
             label = "Retest due"
     else:
-        label = plan.get("label") or ("Doctor to set retest date" if f.retest_status == "DOCTOR_TO_SET" else "Retest due")
+        label = plan.get("label") or ("Retest date to be scheduled" if f.retest_status == "SCHEDULE_PENDING" else "Retest due")
     tier_code = f.protocol_tier or "LONG_TERM"
     meta = (tmap or retest_svc.tier_map()).get(tier_code) or retest_svc.tier_meta(None, tier_code)
     out = {"id": f.id, "patient_id": p.id, "patient_name": p.name, "mobile": mobile_out(p, user), "language": p.language,
@@ -64,19 +64,19 @@ def row(f: Followup, p: Patient, r: Report, user: User, full: bool, tmap: dict |
            "protocol_tier_label": meta["caller_label"] if not full else meta["label"]}
     if not full and has_comparison:
         comp_d = f.due_on or today_ist()
-        out["comparison_notice"] = "Results compared \u2014 doctor review scheduled"
+        out["comparison_notice"] = "Results compared \u2014 follow-up scheduled"
         out["comparison_date"] = comp_d.isoformat()
-    if full:  # callers get no clinical content by default (Part 3.2)
+    if full:  # CRM agents get no clinical content by default (Part 3.2)
         out |= {"buckets": f.bucket_codes, "retest_score": f.retest_score, "retest_tier": f.retest_tier,
                 "protocol_tier": tier_code, "sla_escalated_at": f.sla_escalated_at,
-                "assigned_doctor_id": f.assigned_doctor_id, "treatment_anchor_on": f.treatment_anchor_on,
+                "assigned_agent_id": f.assigned_agent_id, "treatment_anchor_on": f.treatment_anchor_on,
                 "reminder_on": f.reminder_on, "retest_plan": f.retest_plan}
     return out
 
 
 @router.get("/followups")
 def list_followups(view: str = "queue", bucket: str | None = None, priority: str | None = None, tier: str | None = None,
-                   protocol_tier: str | None = None, doctor_id: int | None = None, language: str | None = None,
+                   protocol_tier: str | None = None, agent_id: int | None = None, language: str | None = None,
                    stage: str | None = None, due_from: str | None = None, due_to: str | None = None, limit: int = 300,
                    db: Session = Depends(get_db), me: User = Depends(current_user)):
     if view not in VIEWS:
@@ -87,7 +87,7 @@ def list_followups(view: str = "queue", bucket: str | None = None, priority: str
     q = (select(Followup, Patient, Report).join(Patient, Patient.id == Followup.patient_id)
          .join(Report, Report.id == Followup.report_id).where(conditions(view)))
     for col, val in ((Followup.priority, priority), (Followup.retest_tier, tier), (Followup.protocol_tier, protocol_tier),
-                     (Followup.assigned_doctor_id, doctor_id), (Patient.language, language), (Followup.stage, stage)):
+                     (Followup.assigned_agent_id, agent_id), (Patient.language, language), (Followup.stage, stage)):
         if val not in (None, ""):
             q = q.where(col == val)
     if due_from:
@@ -142,7 +142,7 @@ def get_followup(fid: int, request: Request, db: Session = Depends(get_db), me: 
 
 class FollowupPatch(BaseModel):
     priority: str | None = None
-    assigned_doctor_id: int | None = None
+    assigned_agent_id: int | None = None
     treatment_anchor_on: date | None = None
     protocol_tier: str | None = None
     retest_date: date | None = None
@@ -162,14 +162,15 @@ def patch_followup(fid: int, body: FollowupPatch, request: Request, db: Session 
     f = db.get(Followup, fid)
     if not f:
         raise HTTPException(404, "No such follow-up")
-    if body.priority is not None:  # only a doctor or admin may change priority (Part 11.5)
+    if body.priority is not None:
         if body.priority not in ("ROUTINE", "ESCALATION"):
             raise HTTPException(422, "Priority must be ROUTINE or ESCALATION")
         f.priority = body.priority
-    if body.assigned_doctor_id is not None:
-        if not db.get(Doctor, body.assigned_doctor_id):
-            raise HTTPException(422, "No such doctor")
-        f.assigned_doctor_id = body.assigned_doctor_id
+    if body.assigned_agent_id is not None:
+        if not db.get(CrmAgent, body.assigned_agent_id):
+            raise HTTPException(422, "No such CRM agent")
+        f.assigned_agent_id = body.assigned_agent_id
+        f.assigned_at = f.assigned_at or f.updated_at
     rules = load_rules(db)
     if body.protocol_tier is not None:
         tcode = body.protocol_tier.strip().upper()
@@ -188,7 +189,7 @@ def patch_followup(fid: int, body: FollowupPatch, request: Request, db: Session 
         f.treatment_anchor_on = body.treatment_anchor_on
         if f.retest_status != "OVERRIDDEN":
             retest_svc.plan_retest(db, f)
-            if f.retest_status == "DOCTOR_TO_SET" or f.protocol_tier == "URGENT":
+            if f.retest_status == "SCHEDULE_PENDING" or f.protocol_tier == "URGENT":
                 assign.assign(db, f)
             if f.protocol_tier == "URGENT":
                 retest_svc.notify_urgent(db, f)
@@ -208,10 +209,10 @@ def patch_followup(fid: int, body: FollowupPatch, request: Request, db: Session 
             f.retest_window_end = body.retest_date
             f.due_on = body.retest_date
             f.next_followup_on = body.retest_date
-            if f.retest_status == "DOCTOR_TO_SET":
-                f.retest_status = "DOCTOR_SET"
+            if f.retest_status == "SCHEDULE_PENDING":
+                f.retest_status = "MANUAL_SET"
                 plan = dict(f.retest_plan or {})
-                plan["status"], plan["label"] = "DOCTOR_SET", "Doctor set retest date"
+                plan["status"], plan["label"] = "MANUAL_SET", "Retest date set"
                 f.retest_plan = plan
     db.commit()
     audit(db, request, me.id, "update", "followup", fid)
@@ -241,7 +242,7 @@ class Day90ConfirmIn(BaseModel):
 
 @router.post("/followups/{fid}/journey/day90-confirm")
 def confirm_day90_retest(fid: int, body: Day90ConfirmIn, request: Request, db: Session = Depends(get_db),
-                         me: User = Depends(require("DOCTOR"))):
+                         me: User = Depends(admin)):
     f = db.get(Followup, fid)
     if not f:
         raise HTTPException(404, "No such follow-up")

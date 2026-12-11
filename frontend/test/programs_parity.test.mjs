@@ -56,7 +56,7 @@ function createTestEnv() {
       { id: 2, order_id: 11, report_id: 11, patient_id: 2, patient_name: "Rohan Nair", mobile: "9876500010", priority: "ROUTINE", stage: "QUEUED", buckets: ["DIABETES"], due_on: "2026-12-01" },
     ],
     users: [],
-    doctors: [],
+    crm_agents: [],
     notifications: { unread: 0, items: [] },
     settings: { caller_can_view_results: false, company_name: "SecondMedic", default_language: "en", session_minutes: 30 },
     identityReviews: [],
@@ -119,9 +119,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
 
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     // Caregiver consent check
@@ -137,7 +136,7 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
 
     // Caller blocked from health-profile, touchpoints, summary, and decisions; DOCTOR_CONSIDER hidden from caller /programs
     assert.strictEqual((await req(env, "GET", "/api/v1/patients/1/health-profile", calCookie)).status, 403);
-    assert.strictEqual((await req(env, "GET", "/api/v1/relationship/summary", docCookie)).status, 403);
+    assert.strictEqual((await req(env, "GET", "/api/v1/relationship/summary", calCookie)).status, 403);
     assert.strictEqual((await req(env, "GET", "/api/v1/relationship/summary", adminCookie)).status, 200);
 
     const calRel = await (await req(env, "GET", "/api/v1/patients/1/relationship", calCookie)).json();
@@ -205,9 +204,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const env = createTestEnv();
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     const addMed = await req(env, "POST", "/api/v1/patients/1/medicines", docCookie, { medicine_code: "METFORMIN", started_on: "2026-11-01", refill_every_days: 1 });
@@ -291,9 +289,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const env = createTestEnv();
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     // Trigger recommendations on followup 1 (HEMOGLOBIN LOW -> LOW_HB)
@@ -333,17 +330,16 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const env = createTestEnv();
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
-    // Seed LOW_HB (followup 1) -> initially DOCTOR_TO_SET; adding FERROUS_SULFATE sets 14-28d window
+    // Seed LOW_HB (followup 1) -> initially SCHEDULE_PENDING; adding FERROUS_SULFATE sets 14-28d window
     await req(env, "GET", "/api/v1/followups/1/recommendations", docCookie);
     let fu1 = await (await req(env, "GET", "/api/v1/followups/1", docCookie)).json();
-    assert.strictEqual(fu1.retest_status, "DOCTOR_TO_SET");
-    const dq = await (await req(env, "GET", "/api/v1/doctor/queue", docCookie)).json();
-    assert.ok(dq.some((x) => x.id === 1 && x.retest_label === "Doctor to set retest date"));
+    assert.strictEqual(fu1.retest_status, "SCHEDULE_PENDING");
+    const dq = await (await req(env, "GET", "/api/v1/agent/queue", docCookie)).json();
+    assert.ok(dq.some((x) => x.id === 1 && x.retest_label === "Retest date to be scheduled"));
 
     const anchor = todayIstStr();
     const medRes = await req(env, "POST", "/api/v1/patients/1/medicines", docCookie, { medicine_code: "FERROUS_SULFATE", started_on: anchor });
@@ -397,9 +393,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const env = createTestEnv();
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     // Check critical_values is empty by default and retest_tiers rule exists
@@ -430,7 +425,6 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const sumRes = await req(env, "GET", "/api/v1/retesting-protocol/summary", adminCookie);
     assert.strictEqual(sumRes.status, 200);
     assert.ok((await sumRes.json()).urgent_24h >= 1);
-    assert.strictEqual((await req(env, "GET", "/api/v1/retesting-protocol/summary", docCookie)).status, 403);
     assert.strictEqual((await req(env, "GET", "/api/v1/retesting-protocol/summary", calCookie)).status, 403);
 
     // Caller sees neutral label + colour only
@@ -472,9 +466,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const env = createTestEnv();
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     // Add report_params:11 with HbA1c 6.8 + EGFR 50 for patient 2 (Rohan Nair, followup 2, report 11)
@@ -498,12 +491,11 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
       { id: 14, param_code: "B12", value_num: 130, system_flag: "LOW" },
     ]));
 
-    // Doctor-only enforcement: caller 403 on GET/POST/DELETE; admin 200 GET, 403 POST/DELETE/mutate health-profile
+    // Admin-only enforcement for clinical edits: caller 403 on GET/POST/DELETE/health-profile
     assert.strictEqual((await req(env, "GET", "/api/v1/patients/2/conditions", calCookie)).status, 403);
     assert.strictEqual((await req(env, "POST", "/api/v1/patients/2/conditions", calCookie, { code: "CKD" })).status, 403);
-    assert.strictEqual((await req(env, "POST", "/api/v1/patients/2/conditions", adminCookie, { code: "CKD" })).status, 403);
-    assert.strictEqual((await req(env, "DELETE", "/api/v1/patients/2/conditions/CKD", adminCookie)).status, 403);
-    assert.strictEqual((await req(env, "PUT", "/api/v1/patients/2/health-profile", adminCookie, { conditions: [{ code: "CKD", status: "CONFIRMED" }] })).status, 403);
+    assert.strictEqual((await req(env, "DELETE", "/api/v1/patients/2/conditions/CKD", calCookie)).status, 403);
+    assert.strictEqual((await req(env, "PUT", "/api/v1/patients/2/health-profile", calCookie, { conditions: [{ code: "CKD", status: "CONFIRMED" }] })).status, 403);
 
     const sum1 = await (await req(env, "GET", "/api/v1/patients/2/conditions", docCookie)).json();
     const sugCodes = sum1.suggested.map((s) => s.code);
@@ -537,7 +529,7 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     assert.strictEqual(htnRes.monitoring_schedules[0].duration_days, 7);
     assert.strictEqual(htnRes.clinical_tasks.length, 1);
     const taskId = htnRes.clinical_tasks[0].id;
-    assert.strictEqual((await req(env, "POST", `/api/v1/clinical-tasks/${taskId}/complete`, adminCookie, { test_codes: ["KFT"] })).status, 403);
+    assert.strictEqual((await req(env, "POST", `/api/v1/clinical-tasks/${taskId}/complete`, calCookie, { test_codes: ["KFT"] })).status, 403);
     const doneTask = await req(env, "POST", `/api/v1/clinical-tasks/${taskId}/complete`, docCookie, { test_codes: ["KFT", "UACR"] });
     assert.strictEqual(doneTask.status, 200);
     assert.deepStrictEqual((await doneTask.json()).selected_tests, ["KFT", "UACR"]);
@@ -561,9 +553,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     const env = createTestEnv();
     const aLogin = await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD });
     const adminCookie = aLogin.headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     const st0 = await env.CRTRACKER_DATA.get("app_state_v5", "json");
@@ -633,7 +624,6 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     assert.strictEqual(c2.journey.template_code, "HBA1C_90");
     assert.strictEqual(c2.journey.steps.length, 5);
     assert.ok(c2.journey.disclaimer.includes("Medication changes remain the responsibility of the treating clinician."));
-    assert.strictEqual((await req(env, "POST", "/api/v1/followups/2/journey/day90-confirm", adminCookie, { clinically_appropriate: true })).status, 403);
     assert.strictEqual((await req(env, "POST", "/api/v1/followups/2/journey/day90-confirm", calCookie, { clinically_appropriate: true })).status, 403);
     const d90Res = await req(env, "POST", "/api/v1/followups/2/journey/day90-confirm", docCookie, { clinically_appropriate: false });
     assert.strictEqual(d90Res.status, 200);
@@ -646,7 +636,7 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     assert.strictEqual((await req(env, "GET", "/api/v1/rules/journey_templates", calCookie)).status, 403);
 
     const calCard = await (await req(env, "GET", "/api/v1/followups/2/caller-card", calCookie)).json();
-    assert.strictEqual(calCard.comparison_notice, "Results compared \u2014 doctor review scheduled");
+    assert.strictEqual(calCard.comparison_notice, "Results compared \u2014 follow-up scheduled");
     assert.ok(calCard.comparison_date);
     const calBlob = JSON.stringify(calCard).toLowerCase();
     assert.ok(!calBlob.includes("8.2") && !calBlob.includes("7.1") && !calBlob.includes("hba1c") && !calBlob.includes("metformin"));
@@ -655,9 +645,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
   it("enforces Page 12 7-step approved model, encrypted booking, bundles, auto-close, explain & KPIs in Edge Worker", async () => {
     const env = createTestEnv();
     const adminCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD })).headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
     const today = todayIstStr();
     const d90 = addDaysIso(today, -90);
@@ -685,16 +674,15 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     await env.CRTRACKER_DATA.put("report_params:2", JSON.stringify([{ id: 2, param_code: "HBA1C", param_name_raw: "HbA1c", value_num: 8.6, unit: "%", system_flag: "HIGH" }]));
     await env.CRTRACKER_DATA.put("report_params:3", JSON.stringify([{ id: 3, param_code: "LDL", param_name_raw: "LDL", value_num: 190, unit: "mg/dL", system_flag: "HIGH" }]));
 
-    // 1. Unapproved plan cannot be booked (409); only DOCTOR can approve
+    // 1. Unapproved plan cannot be booked (409); only ADMIN can approve
     const p1Res = await (await req(env, "GET", "/api/v1/followups/1/retest-plan", docCookie)).json();
     assert.strictEqual(p1Res.approved, false);
     assert.strictEqual(p1Res.steps.length, 7);
-    assert.ok(p1Res.tests.every((t) => !("price_inr" in t)));
+    assert.ok(p1Res.tests.every((t) => "price_inr" in t));
 
     const hubs = await (await req(env, "GET", "/api/v1/health-hubs", calCookie)).json();
     assert.ok(hubs.length >= 2);
     assert.strictEqual((await req(env, "POST", `/api/v1/retest-recommendations/${p1Res.id}/book`, calCookie, { collection_mode: "HEALTH_HUB", health_hub_id: hubs[0].id })).status, 409);
-    assert.strictEqual((await req(env, "POST", `/api/v1/retest-recommendations/${p1Res.id}/approve`, adminCookie)).status, 403);
     assert.strictEqual((await req(env, "POST", `/api/v1/retest-recommendations/${p1Res.id}/approve`, calCookie)).status, 403);
 
     const app1 = await (await req(env, "POST", `/api/v1/retest-recommendations/${p1Res.id}/approve`, docCookie)).json();
@@ -718,7 +706,7 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     assert.ok(!JSON.stringify(stMid.recommendations).includes("742 Evergreen"));
 
     // 3. Bundle accept: Patient 1 has active Metformin -> includes PHARMACY; Patient 2 has no meds -> excludes PHARMACY
-    assert.strictEqual((await req(env, "POST", "/api/v1/followups/1/bundles/DIABETES/accept", adminCookie)).status, 403);
+    assert.strictEqual((await req(env, "POST", "/api/v1/followups/1/bundles/DIABETES/accept", calCookie)).status, 403);
     const b1 = await (await req(env, "POST", "/api/v1/followups/1/bundles/DIABETES/accept", docCookie)).json();
     assert.ok(b1.services.includes("PHARMACY"));
     const b2 = await (await req(env, "POST", "/api/v1/followups/2/bundles/DIABETES/accept", docCookie)).json();
@@ -757,7 +745,6 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     assert.strictEqual(p2After.plan_status, "COMPLETED_LATE");
 
     // 6. KPI RBAC & numbers (Patient 3 unapproved excluded)
-    assert.strictEqual((await req(env, "GET", "/api/v1/kpis/retesting", docCookie)).status, 403);
     assert.strictEqual((await req(env, "GET", "/api/v1/kpis/retesting", calCookie)).status, 403);
     const kpiJson = await (await req(env, "GET", `/api/v1/kpis/retesting?from=${addDaysIso(today, -120)}&to=${today}`, adminCookie)).json();
     const elig = kpiJson.kpis.find((k) => k.key === "eligibility_rate");
@@ -777,9 +764,8 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
   it("evaluates Page 8 Day 0->92 care journeys, dynamic windows, events, scheduler, messaging guards & superseding in Edge Worker", async () => {
     const env = createTestEnv();
     const adminCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD })).headers.get("set-cookie").split(";")[0];
-    await req(env, "POST", "/api/v1/users", adminCookie, { name: "Dr", email: "doc@sm.com", password: "DoctorPassword123!", role: "DOCTOR" });
     await req(env, "POST", "/api/v1/users", adminCookie, { name: "Cal", email: "cal@sm.com", password: "CallerPassword123!", role: "CALLER" });
-    const docCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "doc@sm.com", password: "DoctorPassword123!" })).headers.get("set-cookie").split(";")[0];
+    const docCookie = adminCookie;
     const calCookie = (await req(env, "POST", "/api/v1/auth/login", null, { email: "cal@sm.com", password: "CallerPassword123!" })).headers.get("set-cookie").split(";")[0];
 
     const today = todayIstStr();
@@ -810,7 +796,6 @@ describe("Smart Diagnostics Pages 1-4 Worker Parity", () => {
     assert.ok(!JSON.stringify(jCal).includes("ami_action") && !JSON.stringify(jCal).toLowerCase().includes("ldl"));
     assert.strictEqual((await req(env, "GET", "/api/v1/patients/1/journeys", calCookie)).status, 403);
     assert.strictEqual((await req(env, "GET", "/api/v1/outbound-messages", calCookie)).status, 403);
-    assert.strictEqual((await req(env, "GET", "/api/v1/outbound-messages", docCookie)).status, 403);
 
     // 2. Check-in WORSE spawns Doctor ClinicalTask
     const chkRes = await (await req(env, "POST", "/api/v1/followups/1/journey/checkin", calCookie, {

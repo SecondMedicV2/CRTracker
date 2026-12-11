@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import select
-from .models import CarePlan, CareTouchpoint, Doctor, Payment, PlanEnrollment, User
+from .models import CarePlan, CareTouchpoint, Payment, PlanEnrollment, User
 from .timeutil import IST, today_ist
 
 STARTER_CARE_PLANS = [
@@ -401,7 +401,7 @@ def update_plan(db, code: str, changes: dict) -> CarePlan:
 
 
 def suggest_enrollment(db, patient_id: int, plan_code: str, tier: str, health_hub_id: int | None, created_by: int | None) -> PlanEnrollment:
-    """Step 1: a plan is suggested. It is only sold after a doctor's assessment ("Plan advised by our doctor after assessment")."""
+    """Step 1: a plan is suggested. It is only sold after an assessment (assess_enrollment)."""
     plan = db.scalar(select(CarePlan).where(CarePlan.code == plan_code, CarePlan.active.is_(True)))
     if not plan:
         raise ValueError("Plan not found")
@@ -409,7 +409,7 @@ def suggest_enrollment(db, patient_id: int, plan_code: str, tier: str, health_hu
     if not tier_info:
         raise ValueError("Invalid tier for plan")
     open_enr = db.scalar(select(PlanEnrollment).where(PlanEnrollment.patient_id == patient_id, PlanEnrollment.plan_code == plan_code,
-                                                      PlanEnrollment.status.in_(("SUGGESTED", "DOCTOR_ASSESSED", *LIVE))))
+                                                      PlanEnrollment.status.in_(("SUGGESTED", "ASSESSED", *LIVE))))
     if open_enr:
         raise ValueError("This patient already has an open enrolment for this plan")
     enr = PlanEnrollment(patient_id=patient_id, plan_code=plan_code, tier=tier, status="SUGGESTED", health_hub_id=health_hub_id,
@@ -419,22 +419,21 @@ def suggest_enrollment(db, patient_id: int, plan_code: str, tier: str, health_hu
     return enr
 
 
-def assess_enrollment(db, enrollment_id: int, doctor_id: int, eligible: bool, note_code: str = ""):
-    """Step 2 (doctor): DOCTOR_ASSESSED, or NOT_ELIGIBLE (e.g. Medical Weight Management treatment criteria not met)."""
+def assess_enrollment(db, enrollment_id: int, user_id: int, eligible: bool, note_code: str = ""):
+    """Step 2 (admin, the only clinical sign-off role): ASSESSED, or NOT_ELIGIBLE (e.g. Medical Weight Management treatment criteria not met)."""
     enr = db.get(PlanEnrollment, enrollment_id)
     if not enr:
         raise ValueError("Enrollment not found")
-    if enr.status not in ("SUGGESTED", "DOCTOR_ASSESSED", "NOT_ELIGIBLE"):
+    if enr.status not in ("SUGGESTED", "ASSESSED", "NOT_ELIGIBLE"):
         raise ValueError(f"Cannot assess a {enr.status.lower()} enrolment")
-    doctor = db.scalar(select(Doctor).where(Doctor.user_id == doctor_id))
-    enr.assessed_by_doctor_id = doctor.id if doctor else None
+    enr.assessed_by_user_id = user_id
     enr.assessed_on = datetime.now(timezone.utc)
     if not eligible:
         enr.status = "NOT_ELIGIBLE"
         enr.eligibility_note_code = (note_code or ("NOT_ELIGIBLE_FOR_MEDICAL_TREATMENT" if enr.plan_code == "CP06_MEDICAL_WEIGHT"
                                                    else "NOT_ELIGIBLE"))[:60]
     else:
-        enr.status = "DOCTOR_ASSESSED"
+        enr.status = "ASSESSED"
         enr.eligibility_note_code = (note_code or "")[:60]
     db.commit()
     return enr
@@ -448,8 +447,8 @@ def pay_enrollment(db, enrollment_id: int, payment_details: dict, received_by: i
     if not enr:
         raise ValueError("Enrollment not found")
     renewal = enr.status in (*LIVE, "ENDED")
-    if enr.status != "DOCTOR_ASSESSED" and not renewal:
-        raise ValueError("A doctor must assess the patient before this plan can be paid for")
+    if enr.status != "ASSESSED" and not renewal:
+        raise ValueError("The patient must be assessed before this plan can be paid for")
     assert_plan_sale_allowed(db, enr.patient_id)
     plan = db.scalar(select(CarePlan).where(CarePlan.code == enr.plan_code))
     tier_info = next((t for t in (plan.tiers if plan else []) if t["tier"] == enr.tier), None)

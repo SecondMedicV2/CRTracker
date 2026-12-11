@@ -16,11 +16,11 @@ import TierBadge from "@/components/TierBadge";
 import TriageBadge from "@/components/TriageBadge";
 import Trends from "@/components/Trends";
 import CallCard from "./CallCard";
-import DoctorActions from "./DoctorActions";
+import FollowupActions from "./FollowupActions";
 
 function FollowupViewInner({ id }: { id: string }) {
   const { data: f, error, reload } = useApi<any>(`/followups/${id}`);
-  const doctors = useApi<any[]>("/doctors");
+  const agents = useApi<any[]>("/crm-agents");
   const me = useApi<any>("/auth/me");
   const [msg, setMsg] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -47,9 +47,9 @@ function FollowupViewInner({ id }: { id: string }) {
             <option>ROUTINE</option><option>ESCALATION</option>
           </select>
         </label>
-        <label>Doctor{" "}
-          <select className="rounded border p-1" value={f.assigned_doctor_id ?? ""} onChange={(e) => e.target.value && patch({ assigned_doctor_id: Number(e.target.value) })}>
-            <option value="">Not assigned</option>{(doctors.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        <label>CRM Agent{" "}
+          <select className="rounded border p-1" value={f.assigned_agent_id ?? ""} onChange={(e) => e.target.value && patch({ assigned_agent_id: Number(e.target.value) })}>
+            <option value="">Not assigned</option>{(agents.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
       </div>
@@ -58,7 +58,7 @@ function FollowupViewInner({ id }: { id: string }) {
       <RetestPlan followup={f} role={me.data?.role} onUpdated={reload} />
       <ComparisonPanel endpoint={`/followups/${id}/compare`} refreshKey={refreshKey} onUpdated={reload} />
       {f.patient_id && <Trends patientId={f.patient_id} />}
-      <DoctorActions fid={id} />
+      <FollowupActions fid={id} />
       <FollowupCombinationsTable fid={id} onChanged={() => setRefreshKey((n) => n + 1)} />
       {f.patient_id && <ProgramsPanel patientId={String(f.patient_id)} mode="followup" refreshKey={refreshKey} onChanged={() => setRefreshKey((n) => n + 1)} />}
       <section>

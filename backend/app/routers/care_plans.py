@@ -11,9 +11,7 @@ from ..outcomes import PlanSaleBlocked
 from ..security import audit, require
 
 router = APIRouter(tags=["care_plans"])
-clinical = require("ADMIN", "DOCTOR", "CALLER")
-doctor_admin = require("ADMIN", "DOCTOR")
-doctor_assess = require("DOCTOR")
+clinical = require("ADMIN", "CALLER")
 admin_only = require("ADMIN")
 
 
@@ -110,8 +108,8 @@ class EnrollIn(BaseModel):
 
 
 @router.post("/care-plans/enroll")
-def post_enroll(body: EnrollIn, request: Request, db: Session = Depends(get_db), me: User = Depends(doctor_admin)):
-    """Suggests a plan. Selling it needs a doctor's assessment and then a counter payment."""
+def post_enroll(body: EnrollIn, request: Request, db: Session = Depends(get_db), me: User = Depends(admin_only)):
+    """Suggests a plan. Selling it needs an assessment and then a counter payment."""
     if not db.get(Patient, body.patient_id):
         raise HTTPException(404, "Patient not found")
     try:
@@ -175,9 +173,9 @@ class AssessIn(BaseModel):
 
 
 @router.post("/care-plans/enrollments/{enrollment_id}/assess")
-def post_assess(enrollment_id: int, body: AssessIn, request: Request, db: Session = Depends(get_db), me: User = Depends(doctor_assess)):
+def post_assess(enrollment_id: int, body: AssessIn, request: Request, db: Session = Depends(get_db), me: User = Depends(admin_only)):
     try:
-        enr = assess_enrollment(db, enrollment_id, doctor_id=me.id, eligible=body.eligible, note_code=body.note_code)
+        enr = assess_enrollment(db, enrollment_id, user_id=me.id, eligible=body.eligible, note_code=body.note_code)
     except ValueError as err:
         _err(err)
     audit(db, request, me.id, "assess", "plan_enrollment", enr.id)

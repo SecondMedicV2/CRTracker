@@ -10,14 +10,14 @@ from sqlalchemy.orm import Session
 from .. import relationship as rel
 from ..config import SETTING_DEFAULTS
 from ..db import get_db
-from ..models import AuditLog, Doctor, RuleSet, Setting, User
+from ..models import AuditLog, CrmAgent, RuleSet, Setting, User
 from ..security import audit, current_user, hash_password, require
 from ..settings_store import all_settings
 from .auth import public
 
 router = APIRouter(tags=["admin"])
 admin = require("ADMIN")
-Role = Literal["ADMIN", "CALLER", "DOCTOR"]
+Role = Literal["ADMIN", "CALLER"]
 SECRET_SETTINGS = {"myoperator_api_key"}
 
 
@@ -35,6 +35,7 @@ class UserIn(BaseModel):
     email: str = Field(max_length=200)
     password: str = Field(max_length=200)
     role: Role
+    myoperator_user_id: str = Field("", max_length=64)
 
 
 class UserPatch(BaseModel):
@@ -42,6 +43,7 @@ class UserPatch(BaseModel):
     password: str | None = Field(None, max_length=200)
     role: Role | None = None
     active: bool | None = None
+    myoperator_user_id: str | None = Field(None, max_length=64)
 
 
 @router.get("/users")
@@ -56,7 +58,8 @@ def create_user(body: UserIn, request: Request, db: Session = Depends(get_db), m
         raise HTTPException(422, "Password must be at least 10 characters")
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "Email already exists")
-    u = User(name=body.name, email=email, role=body.role, password_hash=hash_password(body.password), created_by=me.id)
+    u = User(name=body.name, email=email, role=body.role, password_hash=hash_password(body.password),
+             myoperator_user_id=body.myoperator_user_id.strip(), created_by=me.id)
     db.add(u)
     db.commit()
     audit(db, request, me.id, "create", "user", u.id)
@@ -77,16 +80,18 @@ def patch_user(uid: int, body: UserPatch, request: Request, db: Session = Depend
     for f in ("name", "role", "active"):
         if getattr(body, f) is not None:
             setattr(u, f, getattr(body, f))
+    if body.myoperator_user_id is not None:
+        u.myoperator_user_id = body.myoperator_user_id.strip()
     db.commit()
     audit(db, request, me.id, "update", "user", uid)
     return public(u)
 
 
-# ---- doctors (readable by any signed-in user: callers pick one when booking) ----
-class DoctorIn(BaseModel):
+# ---- CRM agents (readable by signed-in staff; non-admins see basic agent directory only) ----
+class CrmAgentIn(BaseModel):
     name: str = Field(max_length=120)
     user_id: int | None = None
-    speciality: str = Field("", max_length=120)
+    team: str = Field("", max_length=120)
     languages: list[str] = []
     priority_order: int = 100
     active: bool = True
@@ -94,37 +99,37 @@ class DoctorIn(BaseModel):
     in_pilot: bool = False
 
 
-def doc_out(d: Doctor):
-    return {c: getattr(d, c) for c in ("id", "user_id", "name", "speciality", "languages", "priority_order", "active", "phone", "in_pilot")}
+def agent_out(a: CrmAgent):
+    return {c: getattr(a, c) for c in ("id", "user_id", "name", "team", "languages", "priority_order", "active", "phone", "in_pilot")}
 
 
-@router.get("/doctors")
-def list_doctors(db: Session = Depends(get_db), me: User = Depends(current_user)):
-    out = [doc_out(d) for d in db.scalars(select(Doctor).order_by(Doctor.priority_order, Doctor.id))]
-    if me.role == "CALLER":  # callers pick a name to book with; the number is only shown through "connect now"
-        out = [{k: v for k, v in d.items() if k not in ("phone", "user_id", "in_pilot")} for d in out]
+@router.get("/crm-agents")
+def list_crm_agents(db: Session = Depends(get_db), me: User = Depends(current_user)):
+    out = [agent_out(a) for a in db.scalars(select(CrmAgent).order_by(CrmAgent.priority_order, CrmAgent.id))]
+    if me.role == "CALLER":
+        out = [{k: v for k, v in a.items() if k not in ("phone", "user_id", "in_pilot")} for a in out]
     return out
 
 
-@router.post("/doctors", status_code=201)
-def create_doctor(body: DoctorIn, request: Request, db: Session = Depends(get_db), me: User = Depends(admin)):
-    d = Doctor(**body.model_dump(), created_by=me.id)
-    db.add(d)
+@router.post("/crm-agents", status_code=201)
+def create_crm_agent(body: CrmAgentIn, request: Request, db: Session = Depends(get_db), me: User = Depends(admin)):
+    a = CrmAgent(**body.model_dump(), created_by=me.id)
+    db.add(a)
     db.commit()
-    audit(db, request, me.id, "create", "doctor", d.id)
-    return doc_out(d)
+    audit(db, request, me.id, "create", "crm_agent", a.id)
+    return agent_out(a)
 
 
-@router.put("/doctors/{did}")
-def update_doctor(did: int, body: DoctorIn, request: Request, db: Session = Depends(get_db), me: User = Depends(admin)):
-    d = db.get(Doctor, did)
-    if not d:
-        raise HTTPException(404, "No such doctor")
+@router.put("/crm-agents/{aid}")
+def update_crm_agent(aid: int, body: CrmAgentIn, request: Request, db: Session = Depends(get_db), me: User = Depends(admin)):
+    a = db.get(CrmAgent, aid)
+    if not a:
+        raise HTTPException(404, "No such CRM agent")
     for k, v in body.model_dump().items():
-        setattr(d, k, v)
+        setattr(a, k, v)
     db.commit()
-    audit(db, request, me.id, "update", "doctor", did)
-    return doc_out(d)
+    audit(db, request, me.id, "update", "crm_agent", aid)
+    return agent_out(a)
 
 
 # ---- settings ----
@@ -156,7 +161,7 @@ def put_setting(key: str, body: dict, request: Request, db: Session = Depends(ge
     return settings_out(db)
 
 
-# ---- rules: versioned, doctor sign-off ----
+# ---- rules: versioned, admin sign-off ----
 def latest(db: Session, key: str) -> RuleSet | None:
     return db.scalar(select(RuleSet).where(RuleSet.key == key, RuleSet.active).order_by(RuleSet.version.desc()))
 
@@ -174,7 +179,7 @@ def list_rules(db: Session = Depends(get_db), _: User = Depends(admin)):
 
 
 @router.get("/rules/{key}")
-def get_rule(key: str, db: Session = Depends(get_db), _: User = Depends(require("ADMIN", "DOCTOR"))):  # clinical content: not for callers
+def get_rule(key: str, db: Session = Depends(get_db), _: User = Depends(admin)):  # clinical content: not for callers
     r = latest(db, key)
     if not r:
         raise HTTPException(404, "No such rule set")
@@ -197,7 +202,7 @@ def put_rule(key: str, body: dict, request: Request, db: Session = Depends(get_d
 
 
 @router.post("/rules/{key}/signoff")
-def signoff(key: str, request: Request, db: Session = Depends(get_db), me: User = Depends(require("ADMIN", "DOCTOR"))):
+def signoff(key: str, request: Request, db: Session = Depends(get_db), me: User = Depends(admin)):
     r = latest(db, key)
     if not r:
         raise HTTPException(404, "No such rule set")

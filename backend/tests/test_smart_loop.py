@@ -57,20 +57,19 @@ def test_migrations_build_every_model_table_and_column(tmp_path, monkeypatch):
 
 
 # ---------------- Health360 memberships ----------------
-def test_chronic_needs_a_doctor_signoff_before_it_starts(caller, doctor, admin):
+def test_chronic_needs_an_admin_signoff_before_it_starts(caller, admin):
     pid = new_patient()
     r = caller.post(f"{API}/memberships/enroll", json={"patient_id": pid, "plan_code": "H360_CHRONIC", "amount_inr": 799})
     assert r.status_code == 200, r.text
     m = r.json()
     assert m["status"] == "PENDING_SIGNOFF" and m["plan_name"] == "Health360 Care"  # caller sees the neutral name
-    assert admin.post(f"{API}/memberships/{m['id']}/signoff").status_code == 403
     assert caller.post(f"{API}/memberships/{m['id']}/signoff").status_code == 403
-    r = doctor.post(f"{API}/memberships/{m['id']}/signoff")
+    r = admin.post(f"{API}/memberships/{m['id']}/signoff")
     assert r.status_code == 200 and r.json()["status"] == "ACTIVE" and r.json()["signed_off"]
 
-    # a doctor enrolling signs off at once; with no payment yet it waits for payment
-    r = doctor.post(f"{API}/memberships/enroll", json={"patient_id": new_patient("B"), "plan_code": "H360_CHRONIC"})
-    assert r.json()["status"] == "PENDING_PAYMENT"
+    # an admin enrolling still has to sign off as a separate step
+    r = admin.post(f"{API}/memberships/enroll", json={"patient_id": new_patient("B"), "plan_code": "H360_CHRONIC"})
+    assert r.json()["status"] == "PENDING_SIGNOFF"
 
 
 def test_paid_plan_waits_for_payment_and_payment_is_audited(caller, admin):
@@ -180,15 +179,15 @@ def test_care_plan_seed_matches_the_flyers():
         assert all(not p.qr_url for p in db.scalars(select(CarePlan)))  # QR target not defined yet: no invented URLs
 
 
-def test_care_plan_is_sold_only_after_a_doctor_assessment(admin, doctor, caller):
+def test_care_plan_is_sold_only_after_an_assessment(admin, caller):
     pid = new_patient()
     assert caller.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP07_DIET_NUTRITION"}).status_code == 403
-    enr = doctor.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP07_DIET_NUTRITION", "tier": "PLUS"}).json()
+    enr = admin.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP07_DIET_NUTRITION", "tier": "PLUS"}).json()
     assert enr["status"] == "SUGGESTED"
     r = caller.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={"method": "COUNTER_CASH"})
-    assert r.status_code == 422 and "doctor must assess" in r.json()["detail"]
-    assert admin.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True}).status_code == 403
-    assert doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True}).json()["status"] == "DOCTOR_ASSESSED"
+    assert r.status_code == 422 and "must be assessed" in r.json()["detail"]
+    assert caller.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True}).status_code == 403
+    assert admin.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True}).json()["status"] == "ASSESSED"
     r = caller.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={"method": "COUNTER_UPI", "reference": "U1"})
     assert r.status_code == 200, r.text
     paid = r.json()
@@ -201,18 +200,18 @@ def test_care_plan_is_sold_only_after_a_doctor_assessment(admin, doctor, caller)
         assert tp.stage == "EATING_WELL" and tp.amount_inr == 1999
     # included-use beyond the plan is allowed but flagged
     for _ in range(4):
-        out = doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/consume", json={"entitlement_key": "DIETITIAN_SESSION"}).json()
+        out = admin.post(f"{API}/care-plans/enrollments/{enr['id']}/consume", json={"entitlement_key": "DIETITIAN_SESSION"}).json()
     assert out["warning"] == ""
-    out = doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/consume", json={"entitlement_key": "DIETITIAN_SESSION"}).json()
+    out = admin.post(f"{API}/care-plans/enrollments/{enr['id']}/consume", json={"entitlement_key": "DIETITIAN_SESSION"}).json()
     assert out["warning"]
     assert admin.get(f"{API}/care-plans/analytics/revenue").json()["by_plan"] == [
         {"plan_code": "CP07_DIET_NUTRITION", "total_revenue": 1999, "payments": 1}]
 
 
-def test_medical_weight_management_can_be_refused_by_the_doctor(doctor):
-    enr = doctor.post(f"{API}/care-plans/enroll", json={"patient_id": new_patient(), "plan_code": "CP06_MEDICAL_WEIGHT",
+def test_medical_weight_management_can_be_refused(admin):
+    enr = admin.post(f"{API}/care-plans/enroll", json={"patient_id": new_patient(), "plan_code": "CP06_MEDICAL_WEIGHT",
                                                          "tier": "PROGRAMME"}).json()
-    r = doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": False})
+    r = admin.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": False})
     assert r.json()["status"] == "NOT_ELIGIBLE" and r.json()["eligibility_note_code"] == "NOT_ELIGIBLE_FOR_MEDICAL_TREATMENT"
 
 
@@ -235,39 +234,39 @@ def test_care_plan_renewal_task_has_no_plan_name():
         assert len(notes) == 1 and "PCOS" not in notes[0].text
 
 
-def test_recorded_service_uses_up_an_included_session(doctor):
+def test_recorded_service_uses_up_an_included_session(admin):
     pid = new_patient()
-    enr = doctor.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP07_DIET_NUTRITION"}).json()
-    doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True})
-    doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={})
-    r = doctor.post(f"{API}/patients/{pid}/touchpoints", json={"service_code": "DIETITIAN_PLAN"})
+    enr = admin.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP07_DIET_NUTRITION"}).json()
+    admin.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True})
+    admin.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={})
+    r = admin.post(f"{API}/patients/{pid}/touchpoints", json={"service_code": "DIETITIAN_PLAN"})
     assert r.status_code == 201, r.text
     assert r.json()["entitlement_used"] == {"source": "care_plan", "id": enr["id"], "entitlement": "DIETITIAN_SESSION"}
 
 
 # ---------------- safety gate and outcomes ----------------
-def test_red_result_blocks_every_plan_sale_until_a_doctor_clears_it(caller, doctor, admin):
+def test_red_result_blocks_every_plan_sale_until_an_admin_clears_it(caller, admin):
     pid = new_patient()
     fid = red_followup(pid)
-    assert doctor.get(f"{API}/followups/{fid}/triage").json()["colour"] == "RED"
+    assert admin.get(f"{API}/followups/{fid}/triage").json()["colour"] == "RED"
     assert caller.get(f"{API}/followups/{fid}/triage").status_code == 403
     r = caller.post(f"{API}/memberships/enroll", json={"patient_id": pid, "plan_code": "H360_PLUS", "amount_inr": 499})
     assert r.status_code == 409
-    enr = doctor.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP02_PREDIABETES"}).json()
-    doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True})
+    enr = admin.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP02_PREDIABETES"}).json()
+    admin.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True})
     assert caller.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={}).status_code == 409
     # the free plan is never blocked
     assert caller.get(f"{API}/patients/{pid}/memberships").status_code == 200
-    assert admin.post(f"{API}/followups/{fid}/clear").status_code == 403
-    cleared = doctor.post(f"{API}/followups/{fid}/clear").json()
+    assert caller.post(f"{API}/followups/{fid}/clear").status_code == 403
+    cleared = admin.post(f"{API}/followups/{fid}/clear").json()
     assert cleared["cleared"] and not cleared["plan_sale_blocked"]
     assert caller.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={}).status_code == 200
 
 
-def test_outcome_metrics_report_the_operating_metrics(admin, doctor):
+def test_outcome_metrics_report_the_operating_metrics(admin, caller):
     pid = new_patient()
     fid = red_followup(pid)
-    doctor.post(f"{API}/followups/{fid}/clear")  # cleared straight away: inside the 60-minute target
+    admin.post(f"{API}/followups/{fid}/clear")  # cleared straight away: inside the 60-minute target
     r = admin.get(f"{API}/outcomes/metrics")
     assert r.status_code == 200, r.text
     data = r.json()
@@ -277,16 +276,16 @@ def test_outcome_metrics_report_the_operating_metrics(admin, doctor):
     assert m["red_doctor_call_60m"]["numerator"] == 1 and m["red_doctor_call_60m"]["denominator"] == 1
     assert data["triage"]["RED"] == 1 and data["uncleared_red"] == 0
     assert "value" in data["north_star"]
-    assert doctor.get(f"{API}/outcomes/metrics").status_code == 403
+    assert caller.get(f"{API}/outcomes/metrics").status_code == 403
 
 
 # ---------------- privacy ----------------
-def test_export_and_erase_cover_memberships_enrolments_and_payments(caller, doctor):
+def test_export_and_erase_cover_memberships_enrolments_and_payments(caller, admin):
     pid = new_patient()
     m = caller.post(f"{API}/memberships/enroll", json={"patient_id": pid, "plan_code": "H360_PLUS", "amount_inr": 499}).json()
-    enr = doctor.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP08_THYROID"}).json()
-    doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True})
-    doctor.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={})
+    enr = admin.post(f"{API}/care-plans/enroll", json={"patient_id": pid, "plan_code": "CP08_THYROID"}).json()
+    admin.post(f"{API}/care-plans/enrollments/{enr['id']}/assess", json={"eligible": True})
+    admin.post(f"{API}/care-plans/enrollments/{enr['id']}/pay", json={})
     with dbmod.SessionLocal() as db:
         out = privacy.export_patient(db, pid)
         assert [x["id"] for x in out["memberships"]] == [m["id"]]

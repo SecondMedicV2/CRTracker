@@ -457,8 +457,8 @@ export function buildJourneyInStore(store, patientId, reportId, followup, params
   const initialHba1c = a1cCur ? Number(a1cCur.value_num) : null;
 
   const docDone = Boolean(fu && (
-    ["DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED"].includes(fu.stage) ||
-    (store.workflows?.[fu.id]?.calls || []).some((c) => c.outcome === "DOCTOR_DONE")
+    ["COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED"].includes(fu.stage) ||
+    (store.workflows?.[fu.id]?.calls || []).some((c) => c.outcome === "COMPLETED")
   ));
   const rawProtos = rules.retest_protocols?.data || rules.retest_protocols || DEFAULT_RETEST_PROTOCOLS;
   const hba1cProto = rawProtos.find((p) => p?.finding_code === "HIGH_HBA1C") || {};
@@ -477,7 +477,7 @@ export function buildJourneyInStore(store, patientId, reportId, followup, params
     latest: gluRows[0] ? { value: gluRows[0].values?.value, unit: "mg/dL", kind: gluRows[0].kind, source: gluRows[0].source, taken_at: String(gluRows[0].taken_at || "").slice(0, 10) } : null,
   };
 
-  const calls = fu ? (store.workflows?.[fu.id]?.calls || []).filter((c) => c.outcome !== "DOCTOR_DONE") : [];
+  const calls = fu ? (store.workflows?.[fu.id]?.calls || []).filter((c) => c.outcome !== "COMPLETED") : [];
   const refillTps = (store.care_touchpoints || []).filter((t) => t.patient_id === patientId && t.service_code === "PHARMACY_REFILL");
   const refills = (store.refill_schedules || []).filter((r) => r.patient_id === patientId);
   const doneRefills = refillTps.length + (refillTps.length ? 0 : refills.filter((r) => r.task_status === "DONE").length);

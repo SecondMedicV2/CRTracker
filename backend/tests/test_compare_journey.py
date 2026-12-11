@@ -32,7 +32,7 @@ def _make_report(params, **kwargs):
     return rid, pid, oid
 
 
-def test_hba1c_slide_example_targets_and_next_actions(admin, doctor):
+def test_hba1c_slide_example_targets_and_next_actions(admin):
     # First report: HbA1c 8.2 %
     r1, pid, _ = _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0, "%")], days_ago=95, name="Meera K", mobile="9710000001")
     # Second report (Day 90): HbA1c 7.1 %
@@ -50,12 +50,12 @@ def test_hba1c_slide_example_targets_and_next_actions(admin, doctor):
     assert a1c["trend"] is None  # only 2 points so far
 
     # Endpoint check + third report: worsening back to 8.3 % -> Trend + Doctor review
-    res_api = doctor.get(f"{API}/reports/{r2}/compare").json()
+    res_api = admin.get(f"{API}/reports/{r2}/compare").json()
     assert res_api["rows"][0]["change_display"] == "\u22121.1 percentage points"
-    assert doctor.get(f"{API}/patients/{pid}/compare").json()["report_id"] == r2
+    assert admin.get(f"{API}/patients/{pid}/compare").json()["report_id"] == r2
 
     r3, _, _ = _make_report([("HBA1C", "HbA1c", 8.9, "HIGH", "moderate", 36.9, "%")], days_ago=1, name="Meera K", mobile="9710000001")
-    res3 = doctor.get(f"{API}/reports/{r3}/compare").json()["rows"][0]
+    res3 = admin.get(f"{API}/reports/{r3}/compare").json()["rows"][0]
     assert res3["target_status"] == "Above target"
     assert res3["change_status"] == "Worsened"
     assert res3["next_action"] == "Doctor review"
@@ -66,21 +66,20 @@ def test_hba1c_slide_example_targets_and_next_actions(admin, doctor):
     _make_report([("HBA1C", "HbA1c", 9.0, "HIGH", "severe", 38.0, "%")], days_ago=180, name="Ravi T", mobile="9710000002")
     _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0, "%")], days_ago=90, name="Ravi T", mobile="9710000002")
     r_goal, p_goal, _ = _make_report([("HBA1C", "HbA1c", 6.6, "HIGH", "mild", 1.5, "%")], days_ago=2, name="Ravi T", mobile="9710000002")
-    row_goal = doctor.get(f"{API}/reports/{r_goal}/compare").json()["rows"][0]
+    row_goal = admin.get(f"{API}/reports/{r_goal}/compare").json()["rows"][0]
     assert row_goal["target_status"] == "At target"
     assert row_goal["change_status"] == "Improved"
     assert row_goal["trend"] == "Positive trend"
     assert row_goal["next_action"] == "Continue current plan; routine monitoring"
 
-    # Per-patient target override set by Doctor (< 6.5) flips 6.6 from At target -> Above target; Admin rejected (403)
-    assert admin.put(f"{API}/patients/{p_goal}/health-profile", json={"targets": {"HBA1C": {"target_op": "<", "target_value": 6.5}}}).status_code == 403
-    assert doctor.put(f"{API}/patients/{p_goal}/health-profile", json={"targets": {"HBA1C": {"target_op": "<", "target_value": 6.5}}}).status_code == 200
-    row_strict = doctor.get(f"{API}/reports/{r_goal}/compare").json()["rows"][0]
+    # Per-patient target override set by Admin (< 6.5) flips 6.6 from At target -> Above target
+    assert admin.put(f"{API}/patients/{p_goal}/health-profile", json={"targets": {"HBA1C": {"target_op": "<", "target_value": 6.5}}}).status_code == 200
+    row_strict = admin.get(f"{API}/reports/{r_goal}/compare").json()["rows"][0]
     assert row_strict["target_status"] == "Above target"
     assert row_strict["next_action"] == "Continue clinical follow-up"
 
 
-def test_higher_is_better_units_differ_min_change_and_trend(doctor):
+def test_higher_is_better_units_differ_min_change_and_trend(admin):
     # 1. HIGHER_IS_BETTER (HDL & HEMOGLOBIN/HB) + change below min_meaningful_change + 3-point trend
     _make_report([
         ("HDL", "HDL Cholesterol", 32.0, "LOW", "moderate", 20.0, "mg/dL"),
@@ -93,7 +92,7 @@ def test_higher_is_better_units_differ_min_change_and_trend(doctor):
         ("HBA1C", "HbA1c", 7.9, "HIGH", "moderate", 21.5, "%"),   # delta -0.3 < min_mc 0.5 -> No meaningful change
     ], days_ago=90, name="Anil P", mobile="9710000003")
 
-    rows2 = {r["param_code"]: r for r in doctor.get(f"{API}/reports/{r2}/compare").json()["rows"]}
+    rows2 = {r["param_code"]: r for r in admin.get(f"{API}/reports/{r2}/compare").json()["rows"]}
     assert rows2["HDL"]["direction"] == "HIGHER_IS_BETTER"
     assert rows2["HDL"]["target_status"] == "At target"
     assert rows2["HDL"]["change_status"] == "Improved"
@@ -112,14 +111,14 @@ def test_higher_is_better_units_differ_min_change_and_trend(doctor):
         ("HDL", "HDL Cholesterol", 48.0, "NORMAL", "", 0.0, "mg/dL"),
         ("HBA1C", "HbA1c", 8.0, "HIGH", "moderate", 23.0, "%"),
     ], days_ago=2, name="Anil P", mobile="9710000003")
-    rows3 = {r["param_code"]: r for r in doctor.get(f"{API}/reports/{r3}/compare").json()["rows"]}
+    rows3 = {r["param_code"]: r for r in admin.get(f"{API}/reports/{r3}/compare").json()["rows"]}
     assert rows3["HDL"]["trend"] == "Positive trend"
     assert rows3["HBA1C"]["trend"] == "Stable"
 
     # 2. Units differ -> not compared
     _make_report([("HBA1C", "HbA1c", 66.0, "HIGH", "moderate", 30.0, "mmol/mol")], days_ago=40, name="Unit Pat", mobile="9710000004")
     ru, _, _ = _make_report([("HBA1C", "HbA1c", 7.8, "HIGH", "moderate", 20.0, "%")], days_ago=1, name="Unit Pat", mobile="9710000004")
-    ru_row = doctor.get(f"{API}/reports/{ru}/compare").json()["rows"][0]
+    ru_row = admin.get(f"{API}/reports/{ru}/compare").json()["rows"][0]
     assert ru_row["units_differ"] is True
     assert ru_row["change_abs"] is None
     assert ru_row["change_display"] == "Units differ \u2014 not compared"
@@ -127,17 +126,17 @@ def test_higher_is_better_units_differ_min_change_and_trend(doctor):
     assert ru_row["trend"] is None
 
 
-def test_hba1c90_journey_glucose_adherence_day90_and_safety(admin, caller, doctor):
+def test_hba1c90_journey_glucose_adherence_day90_and_safety(admin, caller):
     # Non-HbA1c finding selects STANDARD_92
     r_chol, _, _ = _make_report([("LDL", "LDL Cholesterol", 190.0, "HIGH", "moderate", 46.0, "mg/dL")], days_ago=10, name="Chol Pat", mobile="9710000005")
-    j_chol = doctor.get(f"{API}/reports/{r_chol}/compare").json()["journey"]
+    j_chol = admin.get(f"{API}/reports/{r_chol}/compare").json()["journey"]
     assert j_chol["template_code"] == "STANDARD_92"
 
     # HIGH_HBA1C selects HBA1C_90 with 5 chevrons
     r_d0, pid, o_d0 = _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0, "%")], days_ago=95, name="Sita D", mobile="9710000006")
     fid = fu_of(o_d0).id
 
-    comp_fu = doctor.get(f"{API}/followups/{fid}/compare").json()
+    comp_fu = admin.get(f"{API}/followups/{fid}/compare").json()
     j = comp_fu["journey"]
     assert j["template_code"] == "HBA1C_90"
     assert [s["code"] for s in j["steps"]] == ["HBA1C_D0", "HBA1C_D1_7", "HBA1C_D7_30", "HBA1C_D30_60", "HBA1C_D90"]
@@ -148,46 +147,44 @@ def test_hba1c90_journey_glucose_adherence_day90_and_safety(admin, caller, docto
     assert j["disclaimer"] == journey_svc.CLINICAL_DISCLAIMER
 
     # Day 7-30: staff-entered reading vs home reading; Day 30-60: call + refill adherence
-    doctor.post(f"{API}/patients/{pid}/home-readings", json={"kind": "GLUCOSE_FASTING", "values": {"value": 152}})
-    j_staff = doctor.get(f"{API}/followups/{fid}/compare").json()["journey"]
+    admin.post(f"{API}/patients/{pid}/home-readings", json={"kind": "GLUCOSE_FASTING", "values": {"value": 152}})
+    j_staff = admin.get(f"{API}/followups/{fid}/compare").json()["journey"]
     assert j_staff["glucose_monitoring"]["source"] == "staff_entered"
 
     # Add a home CSV reading (source=CSV_IMPORT) -> prefers home_readings and computes glucose trend
     csv_bytes = f"date,kind,value\n{(today_ist() - timedelta(days=20)).isoformat()},GLUCOSE_FASTING,134\n".encode()
-    assert doctor.post(f"{API}/patients/{pid}/home-readings/import", files={"file": ("glu.csv", csv_bytes, "text/csv")}).status_code == 201
-    med_res = doctor.post(f"{API}/patients/{pid}/medicines", json={"medicine_code": "METFORMIN", "refill_every_days": 30})
+    assert admin.post(f"{API}/patients/{pid}/home-readings/import", files={"file": ("glu.csv", csv_bytes, "text/csv")}).status_code == 201
+    med_res = admin.post(f"{API}/patients/{pid}/medicines", json={"medicine_code": "METFORMIN", "refill_every_days": 30})
     assert med_res.status_code == 201
     refill_id = med_res.json()["refill"]["id"]
     assert caller.post(f"{API}/refill-schedules/{refill_id}/confirm", json={"delivery_ref": "REF-1"}).status_code == 200
-    assert admin.post(f"{API}/doctors", json={"name": "Dr A", "languages": ["en"]}).status_code == 201
+    assert admin.post(f"{API}/crm-agents", json={"name": "Agent A", "languages": ["en"]}).status_code == 201
     assert caller.post(f"{API}/followups/{fid}/consent").status_code == 201
-    slot = (today_ist() + timedelta(days=2)).isoformat() + "T10:00:00+05:30"
-    assert caller.post(f"{API}/followups/{fid}/calls", json={"outcome": "BOOKED", "slot_start": slot, "notes": "called"}).status_code == 201
-    j_adh = doctor.get(f"{API}/followups/{fid}/compare").json()["journey"]
+    assert caller.post(f"{API}/followups/{fid}/calls", json={"outcome": "COMPLETED", "notes": "called"}).status_code == 201
+    j_adh = admin.get(f"{API}/followups/{fid}/compare").json()["journey"]
     assert j_adh["glucose_monitoring"]["source"] == "home_readings"
     assert j_adh["glucose_monitoring"]["direction"] is not None
     assert j_adh["adherence"]["status"] == "ON_TRACK"
     assert j_adh["adherence"]["calls_logged"] >= 1
     assert j_adh["adherence"]["refill_confirmations"] >= 1
 
-    # Day 90 clinically appropriate gate: only DOCTOR allowed (admin=403, caller=403)
-    assert admin.post(f"{API}/followups/{fid}/journey/day90-confirm", json={"clinically_appropriate": False}).status_code == 403
+    # Day 90 clinically appropriate gate: ADMIN allowed, caller=403
     assert caller.post(f"{API}/followups/{fid}/journey/day90-confirm", json={"clinically_appropriate": False}).status_code == 403
 
-    res_false = doctor.post(f"{API}/followups/{fid}/journey/day90-confirm", json={"clinically_appropriate": False})
+    res_false = admin.post(f"{API}/followups/{fid}/journey/day90-confirm", json={"clinically_appropriate": False})
     assert res_false.status_code == 200 and res_false.json()["journey"]["day90_clinically_appropriate"] is False
     assert res_false.json()["journey"]["day90_retest_created"] is False
 
-    res_true = doctor.post(f"{API}/followups/{fid}/journey/day90-confirm", json={"clinically_appropriate": True})
+    res_true = admin.post(f"{API}/followups/{fid}/journey/day90-confirm", json={"clinically_appropriate": True})
     assert res_true.status_code == 200 and res_true.json()["journey"]["day90_clinically_appropriate"] is True
     assert res_true.json()["journey"]["day90_retest_created"] is True
 
     # Repeat HbA1c arrives (7.1 %) -> Day 0 journey completes Day 90 with new_hba1c == 7.1, and new report compares 8.2 -> 7.1
     r_d90, _, _ = _make_report([("HBA1C", "HbA1c", 7.1, "HIGH", "mild", 9.2, "%")], days_ago=1, name="Sita D", mobile="9710000006")
-    fu0_after = doctor.get(f"{API}/followups/{fid}/compare").json()
+    fu0_after = admin.get(f"{API}/followups/{fid}/compare").json()
     assert fu0_after["journey"]["new_hba1c"] == 7.1
     assert any(s["code"] == "HBA1C_D90" and s["status"] == "DONE" for s in fu0_after["journey"]["steps"])
-    final_comp = doctor.get(f"{API}/reports/{r_d90}/compare").json()
+    final_comp = admin.get(f"{API}/reports/{r_d90}/compare").json()
     assert final_comp["rows"][0]["change_display"] == "\u22121.1 percentage points"
 
     # No medicine or dose suggestion anywhere in compare/journey/printable output
@@ -196,7 +193,7 @@ def test_hba1c90_journey_glucose_adherence_day90_and_safety(admin, caller, docto
         assert banned not in blob
 
 
-def test_caller_privacy_and_audit_on_compare_and_journey(admin, caller, doctor):
+def test_caller_privacy_and_audit_on_compare_and_journey(admin, caller):
     r1, pid, _ = _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0, "%")], days_ago=95, name="Kavita M", mobile="9710000007")
     r2, _, o2 = _make_report([("HBA1C", "HbA1c", 7.1, "HIGH", "severe", 26.0, "%")], days_ago=3, name="Kavita M", mobile="9710000007")
     fid2 = fu_of(o2).id
@@ -212,9 +209,6 @@ def test_caller_privacy_and_audit_on_compare_and_journey(admin, caller, doctor):
         f2 = db.get(Followup, fid2)
         c = cc_svc.generate(db, f2, 3)
         c.validation_status = "VALID"
-        c.doctor_approved_by = 3
-        from datetime import datetime, timezone
-        c.doctor_approved_at = datetime.now(timezone.utc)
         db.commit()
         for step in JOURNEY_TEMPLATES["templates"]["HBA1C_90"]["steps"]:
             errs = cc_svc.check_caller_safety(
@@ -226,14 +220,14 @@ def test_caller_privacy_and_audit_on_compare_and_journey(admin, caller, doctor):
 
     fus_caller = caller.get(f"{API}/followups").json()
     mine = next(x for x in fus_caller if x["id"] == fid2)
-    assert mine["comparison_notice"] == "Results compared \u2014 doctor review scheduled"
+    assert mine["comparison_notice"] == "Results compared \u2014 follow-up scheduled"
     assert mine["comparison_date"]
     assert "retest_plan" not in mine and "finding_codes" not in mine
 
     cc_res = caller.get(f"{API}/followups/{fid2}/caller-card")
     assert cc_res.status_code == 200
     cc_data = cc_res.json()
-    assert cc_data["comparison_notice"] == "Results compared \u2014 doctor review scheduled"
+    assert cc_data["comparison_notice"] == "Results compared \u2014 follow-up scheduled"
     assert not re.search(r"\d", cc_data["comparison_notice"])
     assert cc_data["comparison_date"]
     assert cc_data["journey_caller_label"]
@@ -242,7 +236,7 @@ def test_caller_privacy_and_audit_on_compare_and_journey(admin, caller, doctor):
         assert secret not in cc_str
 
     # Audit log has entries without any PII or lab values
-    doctor.get(f"{API}/reports/{r2}/compare")
+    admin.get(f"{API}/reports/{r2}/compare")
     with dbmod.SessionLocal() as db:
         audits = list(db.scalars(select(AuditLog).where(AuditLog.entity.in_(("report_compare", "followup_compare", "patient_compare")))))
         assert audits

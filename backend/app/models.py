@@ -24,20 +24,21 @@ class User(Base, Stamped):
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20))  # ADMIN | CALLER | DOCTOR | CUSTOMER | RETAILER | RIDER | SUPPORT | PHARMACIST
+    role: Mapped[str] = mapped_column(String(20))  # ADMIN | CALLER (CRM Agent)
+    myoperator_user_id: Mapped[str] = mapped_column(String(64), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class Doctor(Base, Stamped):
-    __tablename__ = "doctors"
+class CrmAgent(Base, Stamped):
+    __tablename__ = "crm_agents"
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     name: Mapped[str] = mapped_column(String(120))
-    speciality: Mapped[str] = mapped_column(String(120), default="")
+    team: Mapped[str] = mapped_column(String(120), default="")
     languages: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     priority_order: Mapped[int] = mapped_column(Integer, default=100)
-    phone: Mapped[str] = mapped_column(String(30), default="")  # shown to the caller for "connect now"
+    phone: Mapped[str] = mapped_column(String(30), default="")
     in_pilot: Mapped[bool] = mapped_column(Boolean, default=False)  # receives cases while pilot_mode is on
 
 
@@ -191,15 +192,15 @@ class Followup(Base, Stamped):
     retest_score: Mapped[int] = mapped_column(Integer, default=0)
     retest_tier: Mapped[str] = mapped_column(String(6), default="LOW")
     score_breakdown: Mapped[list] = mapped_column(JSON, default=list)
-    assigned_doctor_id: Mapped[int | None] = mapped_column(ForeignKey("doctors.id"), nullable=True, index=True)
+    assigned_agent_id: Mapped[int | None] = mapped_column(ForeignKey("crm_agents.id"), nullable=True, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     suppressed_reason: Mapped[str] = mapped_column(String(200), default="")
     assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    tried_doctor_ids: Mapped[list] = mapped_column(JSON, default=list)  # doctors the case already cascaded through
+    tried_agent_ids: Mapped[list] = mapped_column(JSON, default=list)  # CRM agents the case already cascaded through
     call_later_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    next_followup_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # set by the doctor
+    next_followup_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     retest_window_start: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     retest_window_end: Mapped[date | None] = mapped_column(Date, nullable=True)
     reminder_on: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
@@ -209,7 +210,7 @@ class Followup(Base, Stamped):
     protocol_tier: Mapped[str] = mapped_column(String(24), default="LONG_TERM", index=True)
     sla_escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retest_plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # Safety gate: a RED (critical) result blocks any plan sale until a doctor clears the patient.
+    # Safety gate: a RED (critical) result blocks any plan sale until an admin clears the patient.
     doctor_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     doctor_cleared_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -249,16 +250,6 @@ class Comment(Base):
     for_caller: Mapped[bool] = mapped_column(Boolean, default=True)  # doctor notes are hidden from callers unless marked
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # first read by a doctor
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class Appointment(Base):
-    __tablename__ = "appointments"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    followup_id: Mapped[int] = mapped_column(ForeignKey("followups.id"), index=True)
-    doctor_id: Mapped[int] = mapped_column(ForeignKey("doctors.id"), index=True)
-    slot_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)  # stored in UTC
-    slot_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    status: Mapped[str] = mapped_column(String(10), default="BOOKED")  # BOOKED | DONE | CANCELLED
 
 
 class HealthHub(Base, Stamped):
@@ -326,8 +317,8 @@ class StoredFile(Base):
 
 
 class CallCard(Base):
-    """AI-generated draft (retest scope + doctor script + caller script). Every edit or
-    regeneration is a new immutable version; approval belongs to one version."""
+    """AI-generated draft (retest scope + caller script). Every edit or
+    regeneration is a new immutable version."""
 
     __tablename__ = "call_cards"
     __table_args__ = (UniqueConstraint("followup_id", "version"),)
@@ -343,8 +334,6 @@ class CallCard(Base):
     validation_errors: Mapped[list] = mapped_column(JSON, default=list)
     notice: Mapped[str] = mapped_column(String(200), default="")  # e.g. language fallback
     edited_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    doctor_approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    doctor_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -621,7 +610,7 @@ class Membership(Base, Stamped):
     status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)  # ACTIVE | PENDING_SIGNOFF | PENDING_PAYMENT | PAUSED | CANCELLED | EXPIRED
     payer: Mapped[str] = mapped_column(String(20), default="SELF")  # SELF | CORPORATE
     member_ref: Mapped[str] = mapped_column(String(60), default="")  # employee id from a corporate roster
-    signed_off_by: Mapped[int | None] = mapped_column(Integer, nullable=True)  # doctor user id (H360_CHRONIC)
+    signed_off_by: Mapped[int | None] = mapped_column(Integer, nullable=True)  # admin user id (H360_CHRONIC)
     signed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_reminded_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     renewal_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -664,9 +653,9 @@ class PlanEnrollment(Base, Stamped):
     patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
     plan_code: Mapped[str] = mapped_column(String(60), ForeignKey("care_plans.code"), index=True)
     tier: Mapped[str] = mapped_column(String(20), default="PLUS")  # ESSENTIAL | PLUS | PROGRAMME
-    status: Mapped[str] = mapped_column(String(30), default="SUGGESTED", index=True)  # SUGGESTED | DOCTOR_ASSESSED | ENROLLED | ACTIVE | RENEWAL_DUE | ENDED | DECLINED | NOT_ELIGIBLE
+    status: Mapped[str] = mapped_column(String(30), default="SUGGESTED", index=True)  # SUGGESTED | ASSESSED | ENROLLED | ACTIVE | RENEWAL_DUE | ENDED | DECLINED | NOT_ELIGIBLE
     health_hub_id: Mapped[int | None] = mapped_column(ForeignKey("health_hubs.id"), nullable=True, index=True)
-    assessed_by_doctor_id: Mapped[int | None] = mapped_column(ForeignKey("doctors.id"), nullable=True, index=True)
+    assessed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     assessed_on: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     eligibility_note_code: Mapped[str] = mapped_column(String(60), default="")
     period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -695,7 +684,7 @@ class ClinicalTask(Base):
     details: Mapped[str] = mapped_column(String(300), default="")
     selected_tests: Mapped[list] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)  # OPEN | DONE | DISMISSED
-    assigned_doctor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    assigned_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -25,7 +25,7 @@ from app import assign, security, worker  # noqa: E402
 from app.db import SessionLocal, engine  # noqa: E402
 from app.labs import mock  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Base, Doctor, User  # noqa: E402
+from app.models import Base, CrmAgent, User  # noqa: E402
 from app.seed import seed  # noqa: E402
 
 security.SCRYPT_N = 2**4  # login cost is not what we measure here
@@ -55,7 +55,7 @@ with SessionLocal() as db:
     seed(db)
     db.add(User(name="Admin", email="a@x.com", role="ADMIN", password_hash=security.hash_password("long-enough-pass-1")))
     for k in range(3):
-        db.add(Doctor(name=f"Dr {k}", languages=["en"], priority_order=10 * (k + 1)))
+        db.add(CrmAgent(name=f"Agent {k}", languages=["en"], priority_order=10 * (k + 1)))
     db.commit()
 
 client = TestClient(app)
@@ -116,7 +116,7 @@ with SessionLocal() as db:
 latency("/followups (queue)", "/api/v1/followups")
 latency("/followups/summary", "/api/v1/followups/summary")
 latency("/followups?view=overdue", "/api/v1/followups?view=overdue")
-latency("/doctor/queue (admin, all)", "/api/v1/doctor/queue")
+latency("/agent/queue (admin, all)", "/api/v1/agent/queue")
 latency("/reports", "/api/v1/reports")
 latency("/patients?q=asha", "/api/v1/patients?q=asha")
 latency("/dashboard", "/api/v1/dashboard", target=2.0)

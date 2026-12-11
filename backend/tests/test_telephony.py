@@ -61,7 +61,7 @@ def test_admin_can_start_patient_call_through_myoperator(admin, monkeypatch):
         assert db.scalar(select(AuditLog).where(AuditLog.action == "outbound_call", AuditLog.entity_id == str(patient_id)))
 
 
-def test_patient_call_requires_configuration_and_admin(admin, doctor, caller, monkeypatch):
+def test_patient_call_requires_configuration_and_admin(admin, caller, monkeypatch):
     patient_id = new_patient()
     called = False
 
@@ -72,7 +72,6 @@ def test_patient_call_requires_configuration_and_admin(admin, doctor, caller, mo
 
     monkeypatch.setattr("app.telephony.httpx.post", unexpected_post)
     assert admin.post(f"{API}/patients/{patient_id}/call").status_code == 503
-    assert doctor.post(f"{API}/patients/{patient_id}/call").status_code == 403
     assert caller.post(f"{API}/patients/{patient_id}/call").status_code == 403
     assert not called
 

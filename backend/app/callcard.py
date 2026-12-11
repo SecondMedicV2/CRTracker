@@ -19,8 +19,6 @@ from .timeutil import today_ist
 
 CALLER_REQUIRED = ["opening", "identity_check", "free_followup_pitch", "consent_request", "slot_offer",
                    "urgent_symptom_protocol", "closing"]
-LIST_FIELDS = {"doctor_script": ["discussion_points", "scientific_talking_points", "questions_to_ask", "counselling_points",
-                                 "tests_to_suggest", "red_flags"]}
 PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 
 
@@ -113,7 +111,6 @@ def validate_schema(c: dict) -> list[str]:
         return ["Card is not an object"]
     need(c, "schema_version", str, "card")
     need(c, "language", str, "card")
-    need(c, "needs_doctor_review", bool, "card")
     s = need(c, "summary", dict, "card")
     for k, t in (("headline", str), ("report_date", str), ("report_age_days", int), ("lab", str)):
         need(s, k, t, "summary")
@@ -137,11 +134,6 @@ def validate_schema(c: dict) -> list[str]:
     need(w, "to", str, "ideal_window")
     if isinstance(r, dict) and r.get("confidence") not in ("high", "medium", "low"):
         err.append("retest.confidence must be high, medium or low")
-    d = need(c, "doctor_script", dict, "card")
-    for k in ("opening", "closing", "next_followup_suggestion"):
-        need(d, k, str, "doctor_script")
-    for k in LIST_FIELDS["doctor_script"]:
-        need(d, k, list, "doctor_script")
     cs = need(c, "caller_script", dict, "card")
     for k in CALLER_REQUIRED:
         if need(cs, k, str, "caller_script") is not None and not cs[k].strip():
@@ -234,7 +226,7 @@ def generate(db: Session, fu: Followup, user_id: int | None = None) -> CallCard:
 
 
 def edit(db: Session, card: CallCard, content: dict, user_id: int) -> CallCard:
-    """A doctor's edit becomes a new version. Schema and caller-safety rules still apply to it."""
+    """An admin edit becomes a new version. Schema and caller-safety rules still apply to it."""
     rules = load_rules(db)
     errors = validate_schema(content)
     if not errors:

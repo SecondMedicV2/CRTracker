@@ -52,7 +52,7 @@ export default function Dashboard() {
                 <h2 id="urgent-24h-heading" className="font-bold text-red-900">
                   Urgent — action within 24 h ({d.urgent_24h ?? d.followups_due?.urgent_24h})
                 </h2>
-                <p className="mt-0.5 text-xs text-red-800">Immediate clinician review required for critical values or suspected acute kidney injury.</p>
+                <p className="mt-0.5 text-xs text-red-800">Immediate review required for critical values or urgent follow-up protocols.</p>
               </div>
               <Link href="/followups?protocol_tier=URGENT" className="rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white hover:bg-red-800">
                 Open urgent queue
@@ -82,7 +82,7 @@ export default function Dashboard() {
             <Card label="Calls made" value={d.calls.made} href="/followups?view=done" />
             <Card label="Consent rate" value={d.calls.consent_rate_pct == null ? "–" : `${d.calls.consent_rate_pct}%`} sub="of patients called" href="/followups?view=done" />
             <Card label="Bookings" value={d.calls.bookings} href="/followups?view=done" />
-            <Card label="Doctor calls done" value={d.calls.doctor_calls_done} href="/followups?view=done" />
+            <Card label="Calls completed" value={d.calls.agent_calls_completed ?? d.calls.bookings} href="/followups?view=done" />
           </section>
 
           <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
@@ -118,13 +118,13 @@ export default function Dashboard() {
           </div>
 
           <section>
-            <h2 className="mb-4 text-lg font-semibold text-slate-900">Doctor load</h2>
-            <TableFrame label="Doctor load">
+            <h2 className="mb-4 text-lg font-semibold text-slate-900">CRM Agent load</h2>
+            <TableFrame label="CRM Agent load">
               <table className="w-full text-sm">
-                <thead><tr><th className="px-4 py-3 text-left font-semibold text-slate-600">Doctor</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Open</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Escalations</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Not accepted</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Upcoming</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Calls done</th></tr></thead>
-                <tbody>{d.doctors.map((x: any) => (
+                <thead><tr><th className="px-4 py-3 text-left font-semibold text-slate-600">CRM Agent</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Open</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Escalations</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Not accepted</th><th className="px-4 py-3 text-left font-semibold text-slate-600">Calls completed</th></tr></thead>
+                <tbody>{(d.crm_agents ?? []).map((x: any) => (
                   <tr key={x.id} className="border-t border-slate-100"><td className="px-4 py-3 font-medium text-slate-900">{x.name}{x.in_pilot && " (pilot)"}</td><td className="px-4 py-3 text-slate-700">{x.open_cases}</td><td className="px-4 py-3 text-slate-700">{x.escalations}</td>
-                    <td className={`px-4 py-3 ${x.not_accepted > 0 ? "text-amber-700 font-medium" : "text-slate-700"}`}>{x.not_accepted}</td><td className="px-4 py-3 text-slate-700">{x.upcoming_bookings}</td><td className="px-4 py-3 text-slate-700">{x.calls_done}</td></tr>))}</tbody>
+                    <td className={`px-4 py-3 ${x.not_accepted > 0 ? "text-amber-700 font-medium" : "text-slate-700"}`}>{x.not_accepted}</td><td className="px-4 py-3 text-slate-700">{x.calls_done}</td></tr>))}</tbody>
               </table>
             </TableFrame>
           </section>

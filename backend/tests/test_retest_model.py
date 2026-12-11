@@ -15,12 +15,12 @@ from tests.test_retest import _make_report
 API = "/api/v1"
 
 
-def test_unapproved_plan_cannot_be_booked_then_approved_and_encrypted_home_booking(admin, caller, doctor):
-    # Pending sign-off retest_protocols creates a PROTOCOL plan that is NOT clinically approved yet
+def test_unapproved_plan_cannot_be_booked_then_approved_and_encrypted_home_booking(admin, caller):
+    # Pending sign-off retest_protocols creates a PROTOCOL plan that is NOT approved yet
     _, pid, o1 = _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0)], days_ago=95, name="Asha R", mobile="9720000001")
     fid = fu_of(o1).id
 
-    plan = doctor.get(f"{API}/followups/{fid}/retest-plan").json()
+    plan = admin.get(f"{API}/followups/{fid}/retest-plan").json()
     assert plan["approved"] is False
     assert len(plan["steps"]) == 7
     rid = plan["id"]
@@ -30,12 +30,11 @@ def test_unapproved_plan_cannot_be_booked_then_approved_and_encrypted_home_booki
     assert len(hubs) >= 1
     assert caller.post(f"{API}/retest-recommendations/{rid}/book", json={"collection_mode": "HEALTH_HUB", "health_hub_id": hubs[0]["id"]}).status_code == 409
 
-    # Only DOCTOR can approve (admin=403, caller=403)
-    assert admin.post(f"{API}/retest-recommendations/{rid}/approve").status_code == 403
+    # Only ADMIN can approve (caller=403)
     assert caller.post(f"{API}/retest-recommendations/{rid}/approve").status_code == 403
-    app_res = doctor.post(f"{API}/retest-recommendations/{rid}/approve")
+    app_res = admin.post(f"{API}/retest-recommendations/{rid}/approve")
     assert app_res.status_code == 200 and app_res.json()["approved"] is True
-    assert "price_inr" not in str(app_res.json())  # price_inr is admin-only
+    assert "price_inr" in str(app_res.json())  # price_inr is admin-only
 
     # Caller checks plan: sees ONLY neutral "Follow-up test", no values, no test names, no reason_text
     cal_plan = caller.get(f"{API}/followups/{fid}/retest-plan").json()
@@ -70,17 +69,17 @@ def test_unapproved_plan_cannot_be_booked_then_approved_and_encrypted_home_booki
     # Signing off retest_protocols approves open PROTOCOL plans automatically too
     _, _, o2 = _make_report([("HBA1C", "HbA1c", 7.8, "HIGH", "moderate", 20.0)], days_ago=92, name="Bala S", mobile="9720000002")
     fid2 = fu_of(o2).id
-    p2 = doctor.get(f"{API}/followups/{fid2}/retest-plan").json()
+    p2 = admin.get(f"{API}/followups/{fid2}/retest-plan").json()
     assert p2["approved"] is False
-    assert doctor.post(f"{API}/rules/retest_protocols/signoff").status_code == 200
-    p2_after = doctor.get(f"{API}/followups/{fid2}/retest-plan").json()
+    assert admin.post(f"{API}/rules/retest_protocols/signoff").status_code == 200
+    p2_after = admin.get(f"{API}/followups/{fid2}/retest-plan").json()
     assert p2_after["approved"] is True
-    assert doctor.post(f"{API}/retest-recommendations/{p2['id']}/book", json={"collection_mode": "HEALTH_HUB", "health_hub_id": hubs[0]["id"]}).status_code == 200
+    assert admin.post(f"{API}/retest-recommendations/{p2['id']}/book", json={"collection_mode": "HEALTH_HUB", "health_hub_id": hubs[0]["id"]}).status_code == 200
 
 
-def test_auto_close_in_window_vs_late_and_explain(admin, caller, doctor):
+def test_auto_close_in_window_vs_late_and_explain(admin, caller):
     # Sign off protocol so protocol plans start approved
-    doctor.post(f"{API}/rules/retest_protocols/signoff")
+    admin.post(f"{API}/rules/retest_protocols/signoff")
     today = today_ist()
 
     # Patient 1: HbA1c 95 days ago -> window is today-5 .. today-5 (or set window days_ago=95 + 90 = -5)
@@ -88,12 +87,12 @@ def test_auto_close_in_window_vs_late_and_explain(admin, caller, doctor):
     _, pid1, o1 = _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0)], days_ago=90, name="InWin Pat", mobile="9720000003")
     fid1 = fu_of(o1).id
     hub_id = admin.get(f"{API}/health-hubs").json()[0]["id"]
-    plan1 = doctor.get(f"{API}/followups/{fid1}/retest-plan").json()
-    doctor.post(f"{API}/retest-recommendations/{plan1['id']}/book", json={"collection_mode": "HEALTH_HUB", "health_hub_id": hub_id})
+    plan1 = admin.get(f"{API}/followups/{fid1}/retest-plan").json()
+    admin.post(f"{API}/retest-recommendations/{plan1['id']}/book", json={"collection_mode": "HEALTH_HUB", "health_hub_id": hub_id})
 
     # Repeat report arrives today (exact in-window!) -> closes COMPLETED_IN_WINDOW & COLLECTED & triggers comparison
     r1_new, _, _ = _make_report([("HBA1C", "HbA1c", 7.1, "HIGH", "mild", 9.2)], days_ago=0, name="InWin Pat", mobile="9720000003")
-    plan1_after = doctor.get(f"{API}/followups/{fid1}/retest-plan").json()
+    plan1_after = admin.get(f"{API}/followups/{fid1}/retest-plan").json()
     assert plan1_after["comparison_report_id"] == r1_new
     assert plan1_after["plan_status"] == "COMPLETED_IN_WINDOW"
     assert plan1_after["booking_status"] == "COLLECTED"
@@ -101,8 +100,8 @@ def test_auto_close_in_window_vs_late_and_explain(admin, caller, doctor):
 
     # Explain sheet in EN & HI; caller refused (403); patient_message free of clinical terms
     assert caller.get(f"{API}/retest-recommendations/{plan1['id']}/explain?lang=en").status_code == 403
-    exp_en = doctor.get(f"{API}/retest-recommendations/{plan1['id']}/explain?lang=en").json()
-    exp_hi = doctor.get(f"{API}/retest-recommendations/{plan1['id']}/explain?lang=hi").json()
+    exp_en = admin.get(f"{API}/retest-recommendations/{plan1['id']}/explain?lang=en").json()
+    exp_hi = admin.get(f"{API}/retest-recommendations/{plan1['id']}/explain?lang=hi").json()
     assert exp_en["why"] and exp_en["when"] and exp_en["how_lines"]
     assert exp_hi["language"] == "hi" and exp_hi["why"]
     with dbmod.SessionLocal() as db:
@@ -115,7 +114,7 @@ def test_auto_close_in_window_vs_late_and_explain(admin, caller, doctor):
     _, pid2, o2 = _make_report([("HBA1C", "HbA1c", 8.5, "HIGH", "severe", 31.0)], days_ago=105, name="Late Pat", mobile="9720000004")
     fid2 = fu_of(o2).id
     r2_new, _, _ = _make_report([("HBA1C", "HbA1c", 7.4, "HIGH", "mild", 13.8)], days_ago=0, name="Late Pat", mobile="9720000004")
-    plan2_after = doctor.get(f"{API}/followups/{fid2}/retest-plan").json()
+    plan2_after = admin.get(f"{API}/followups/{fid2}/retest-plan").json()
     assert plan2_after["comparison_report_id"] == r2_new
     assert plan2_after["plan_status"] == "COMPLETED_LATE"
 
@@ -123,28 +122,28 @@ def test_auto_close_in_window_vs_late_and_explain(admin, caller, doctor):
     _, pid3, o3 = _make_report([("HBA1C", "HbA1c", 8.8, "HIGH", "severe", 35.0)], days_ago=135, name="TooLate Pat", mobile="9720000005")
     fid3 = fu_of(o3).id
     _make_report([("HBA1C", "HbA1c", 7.9, "HIGH", "moderate", 21.0)], days_ago=0, name="TooLate Pat", mobile="9720000005")
-    plan3_after = doctor.get(f"{API}/followups/{fid3}/retest-plan").json()
+    plan3_after = admin.get(f"{API}/followups/{fid3}/retest-plan").json()
     assert plan3_after["plan_status"] == "PLANNED"
     assert plan3_after["comparison_report_id"] is None
 
 
-def test_protocol_bundles_kpis_revenue_and_csv_escaping(admin, caller, doctor):
+def test_protocol_bundles_kpis_revenue_and_csv_escaping(admin, caller):
     assert {b["code"] for b in PROTOCOL_BUNDLES} == {"DIABETES", "THYROID", "LIPIDS", "IRON_DEFICIENCY_ANEMIA", "VITAMIN_D"}
     assert all("price_inr" in t for t in TEST_CATALOGUE)
 
     # Patient A: NO active medicines -> accepting DIABETES skips PHARMACY (3 touchpoints)
     _, pid_a, o_a = _make_report([("HBA1C", "HbA1c", 8.0, "HIGH", "moderate", 23.0)], days_ago=90, name="Kavya Menon", mobile="9720000006")
     fid_a = fu_of(o_a).id
-    assert admin.post(f"{API}/followups/{fid_a}/bundles/DIABETES/accept").status_code == 403
-    b_res = doctor.post(f"{API}/followups/{fid_a}/bundles/DIABETES/accept")
+    assert caller.post(f"{API}/followups/{fid_a}/bundles/DIABETES/accept").status_code == 403
+    b_res = admin.post(f"{API}/followups/{fid_a}/bundles/DIABETES/accept")
     assert b_res.status_code == 200
     assert b_res.json()["services"] == ["DIAGNOSTICS", "PHYSICIAN_CONSULT", "NUTRITION"]
 
     # Patient B: HAS active metformin (started 90d ago) -> accepting DIABETES includes PHARMACY (4 touchpoints)
     _, pid_b, o_b = _make_report([("HBA1C", "HbA1c", 8.2, "HIGH", "moderate", 26.0)], days_ago=90, name="Rohan Verma", mobile="9720000007")
     fid_b = fu_of(o_b).id
-    doctor.post(f"{API}/patients/{pid_b}/medicines", json={"medicine_code": "METFORMIN", "started_on": (today_ist() - timedelta(days=90)).isoformat()})
-    b_res_b = doctor.post(f"{API}/followups/{fid_b}/bundles/DIABETES/accept")
+    admin.post(f"{API}/patients/{pid_b}/medicines", json={"medicine_code": "METFORMIN", "started_on": (today_ist() - timedelta(days=90)).isoformat()})
+    b_res_b = admin.post(f"{API}/followups/{fid_b}/bundles/DIABETES/accept")
     assert b_res_b.status_code == 200 and "PHARMACY" in b_res_b.json()["services"]
     hub_id = admin.get(f"{API}/health-hubs").json()[0]["id"]
     admin.post(f"{API}/retest-recommendations/{b_res_b.json()['plan_id']}/book", json={"collection_mode": "HEALTH_HUB", "health_hub_id": hub_id})
@@ -164,8 +163,7 @@ def test_protocol_bundles_kpis_revenue_and_csv_escaping(admin, caller, doctor):
         rec_c.completed_on = today_ist()
         db.commit()
 
-    # Check KPI endpoint: ADMIN only (doctor=403, caller=403)
-    assert doctor.get(f"{API}/kpis/retesting").status_code == 403
+    # Check KPI endpoint: ADMIN only (caller=403)
     assert caller.get(f"{API}/kpis/retesting").status_code == 403
 
     from_s = (today_ist() - timedelta(days=120)).isoformat()
@@ -187,9 +185,9 @@ def test_protocol_bundles_kpis_revenue_and_csv_escaping(admin, caller, doctor):
     assert next(k for k in k_hub if k["key"] == "eligibility_rate")["numerator"] == 1
     assert next(k for k in k_hub if k["key"] == "repeat_revenue")["value"] == 520
 
-    # Admin sees price_inr on plan; Doctor does not
+    # Admin sees price_inr on plan; Caller does not
     assert "tests_total_inr" in admin.get(f"{API}/followups/{fid_b}/retest-plan").json()
-    assert "tests_total_inr" not in doctor.get(f"{API}/followups/{fid_b}/retest-plan").json()
+    assert "tests_total_inr" not in caller.get(f"{API}/followups/{fid_b}/retest-plan").json()
 
     # CSV export + formula injection guard
     csv_res = admin.get(f"{API}/kpis/retesting.csv?from={from_s}&to={to_s}")

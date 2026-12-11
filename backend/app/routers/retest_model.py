@@ -15,8 +15,8 @@ from .insights import _csv
 
 router = APIRouter(tags=["retest-model"])
 admin = require("ADMIN")
-clinical = require("ADMIN", "DOCTOR")
-doctor_only = require("DOCTOR")
+clinical = require("ADMIN")
+doctor_only = require("ADMIN")
 
 
 class HubIn(BaseModel):

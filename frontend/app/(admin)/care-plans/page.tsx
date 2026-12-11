@@ -6,7 +6,7 @@ import { useApi } from "@/lib/useApi";
 import { RequestState } from "@/components/RequestState";
 
 const STATUS_STYLE: Record<string, string> = {
-  ACTIVE: "bg-emerald-50 text-emerald-700", RENEWAL_DUE: "bg-amber-50 text-amber-800", DOCTOR_ASSESSED: "bg-sky-50 text-sky-800",
+  ACTIVE: "bg-emerald-50 text-emerald-700", RENEWAL_DUE: "bg-amber-50 text-amber-800", ASSESSED: "bg-sky-50 text-sky-800",
   SUGGESTED: "bg-slate-100 text-slate-700", NOT_ELIGIBLE: "bg-red-50 text-red-700", ENDED: "bg-slate-100 text-slate-500",
 };
 
@@ -37,7 +37,7 @@ export default function CarePlansPage() {
   const suggest = (e: React.FormEvent) => {
     e.preventDefault();
     run(() => api("/care-plans/enroll", { method: "POST", body: { patient_id: Number(form.patient_id), plan_code: form.plan_code, tier: form.tier } }),
-      "Plan suggested. A doctor must assess the patient before it can be paid for.");
+      "Plan suggested. The patient must be assessed before it can be paid for.");
   };
   const selected = plans?.find((p) => p.code === form.plan_code);
 
@@ -46,7 +46,7 @@ export default function CarePlansPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Health Hub care plans</h1>
-          <p className="mt-1 text-sm text-slate-500">Suggested → assessed by a doctor → paid at the counter → active. Printable A5 flyers.</p>
+          <p className="mt-1 text-sm text-slate-500">Suggested → assessed → paid at the counter → active. Printable A5 flyers.</p>
         </div>
         <div className="flex gap-2">
           {(["catalogue", "enrollments"] as const).map((t) => (
@@ -138,15 +138,15 @@ export default function CarePlansPage() {
                         ))}
                       </td>
                       <td className="space-x-2 px-4 py-3 text-xs">
-                        {["SUGGESTED", "NOT_ELIGIBLE"].includes(e.status) && role === "DOCTOR" && (<>
+                        {["SUGGESTED", "NOT_ELIGIBLE"].includes(e.status) && role === "ADMIN" && (<>
                           <button className="font-semibold text-sky-700 underline" onClick={() => run(() => api(`/care-plans/enrollments/${e.id}/assess`, { method: "POST", body: { eligible: true } }))}>Assessed: suitable</button>
                           {e.status === "SUGGESTED" && <button className="text-red-700 underline" onClick={() => run(() => api(`/care-plans/enrollments/${e.id}/assess`, { method: "POST", body: { eligible: false } }))}>Not suitable</button>}
                         </>)}
-                        {e.status === "SUGGESTED" && role !== "DOCTOR" && <span className="text-slate-500">Waiting for doctor assessment</span>}
-                        {["DOCTOR_ASSESSED", "ACTIVE", "RENEWAL_DUE", "ENDED"].includes(e.status) && (
+                        {e.status === "SUGGESTED" && role !== "ADMIN" && <span className="text-slate-500">Waiting for assessment</span>}
+                        {["ASSESSED", "ACTIVE", "RENEWAL_DUE", "ENDED"].includes(e.status) && (
                           <button className="font-semibold text-teal-700 underline"
                             onClick={() => run(() => api(`/care-plans/enrollments/${e.id}/pay`, { method: "POST", body: { method: "COUNTER_CASH" } }), "Payment recorded.")}>
-                            {e.status === "DOCTOR_ASSESSED" ? `Record payment ₹${e.price_inr}` : "Record renewal payment"}
+                            {e.status === "ASSESSED" ? `Record payment ₹${e.price_inr}` : "Record renewal payment"}
                           </button>
                         )}
                       </td>

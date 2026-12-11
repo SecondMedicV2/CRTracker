@@ -182,7 +182,7 @@ def test_started_followup_is_not_disturbed_by_recompute(admin):
     assert fu_of(pk).stage == "BOOKED" and fu_of(pk).due_on == today_ist() + timedelta(days=30)
 
 
-def test_roles_caller_sees_no_clinical_data_until_flag(admin, caller, doctor):
+def test_roles_caller_sees_no_clinical_data_until_flag(admin, caller):
     pk = make([A1C_SEV], days_ago=95)
     fid = fu_of(pk).id
     row = caller.get(f"{API}/followups").json()[0]
@@ -197,15 +197,15 @@ def test_roles_caller_sees_no_clinical_data_until_flag(admin, caller, doctor):
     assert "retest_score" in caller.get(f"{API}/followups").json()[0]
 
 
-def test_priority_change_and_doctor_assignment(admin, doctor):
+def test_priority_change_and_agent_assignment(admin):
     pk = make([A1C], days_ago=95)
     fid = fu_of(pk).id
-    did = admin.post(f"{API}/doctors", json={"name": "Dr A"}).json()["id"]
-    r = doctor.patch(f"{API}/followups/{fid}", json={"priority": "ESCALATION", "assigned_doctor_id": did}).json()
-    assert r["priority"] == "ESCALATION" and r["assigned_doctor_id"] == did
+    aid = admin.post(f"{API}/crm-agents", json={"name": "Agent A"}).json()["id"]
+    r = admin.patch(f"{API}/followups/{fid}", json={"priority": "ESCALATION", "assigned_agent_id": aid}).json()
+    assert r["priority"] == "ESCALATION" and r["assigned_agent_id"] == aid
     assert admin.patch(f"{API}/followups/{fid}", json={"priority": "URGENT"}).status_code == 422
-    assert admin.patch(f"{API}/followups/{fid}", json={"assigned_doctor_id": 999}).status_code == 422
-    assert [x["id"] for x in admin.get(f"{API}/followups", params={"doctor_id": did, "view": "escalations"}).json()] == [fid]
+    assert admin.patch(f"{API}/followups/{fid}", json={"assigned_agent_id": 999}).status_code == 422
+    assert [x["id"] for x in admin.get(f"{API}/followups", params={"agent_id": aid, "view": "escalations"}).json()] == [fid]
     acts = [(a["action"], a["entity"]) for a in admin.get(f"{API}/audit").json()]
     assert ("update", "followup") in acts and ("view", "followup") not in acts
 

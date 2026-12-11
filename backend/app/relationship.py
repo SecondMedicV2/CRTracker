@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from . import status as ord_status
 from .analysis import load_rules
-from .models import (Appointment, CareTouchpoint, Followup, Order, Patient, PatientBucket, Report,
+from .models import (CareTouchpoint, Followup, Order, Patient, PatientBucket, Report,
                      RetestRecommendation)
 from .settings_store import get_setting
 from .timeutil import IST, today_ist
@@ -20,7 +20,7 @@ STAGES = (
     "CHRONIC_CONDITIONS",
     "ONGOING_MONITORING",
 )
-DONE_STAGES = {"DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"}
+DONE_STAGES = {"COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER"}
 
 
 def canonical_patient_id(db: Session, patient_id: int) -> int:
@@ -96,17 +96,12 @@ def sync_touchpoints(db: Session, patient_id: int, commit: bool = True) -> int:
         rep_dates[r.id] = d
         ensure("DIAGNOSTICS", "report", r.id, d, service_code="LAB_REPORT")
 
-    # 2. Appointments DONE or Followups reaching DOCTOR_DONE -> CONSULTATIONS
+    # 2. Followups reaching COMPLETED -> CONSULTATIONS
     fus = list(db.scalars(select(Followup).where(Followup.patient_id.in_(pids))))
     fids = [f.id for f in fus]
-    done_appt_fids = set()
-    if fids:
-        for a in db.scalars(select(Appointment).where(Appointment.followup_id.in_(fids), Appointment.status == "DONE")):
-            done_appt_fids.add(a.followup_id)
-            ensure("CONSULTATIONS", "appointment", a.id, _ist_date(a.slot_start), service_code="DOCTOR_CONSULT")
     for f in fus:
-        if f.stage in ("DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED") and f.id not in done_appt_fids:
-            ensure("CONSULTATIONS", "followup", f.id, _ist_date(f.updated_at), service_code="DOCTOR_CONSULT")
+        if f.stage in ("COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED"):
+            ensure("CONSULTATIONS", "followup", f.id, _ist_date(f.updated_at), service_code="AGENT_FOLLOWUP")
 
     # 3. Active PatientBucket -> CHRONIC_CONDITIONS
     for b in db.scalars(select(PatientBucket).where(PatientBucket.patient_id.in_(pids), PatientBucket.active.is_(True))):

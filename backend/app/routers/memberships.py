@@ -19,8 +19,7 @@ from ..payment_gateway import PaymentError, get_provider
 from ..security import audit, require
 
 router = APIRouter(tags=["memberships"])
-clinical = require("ADMIN", "DOCTOR", "CALLER")
-doctor_signoff = require("DOCTOR")
+clinical = require("ADMIN", "CALLER")
 admin_only = require("ADMIN")
 
 
@@ -138,8 +137,7 @@ def post_enroll_membership(body: EnrollMembershipIn, request: Request, db: Sessi
     try:
         m = enroll_membership(db, patient_id=body.patient_id, plan_code=body.plan_code, payer=body.payer,
                               corporate_client_id=body.corporate_client_id, enrolled_by=me.id, health_hub_id=body.health_hub_id,
-                              payment_details={"amount_inr": body.amount_inr, "method": body.payment_method, "reference": body.reference},
-                              enrolled_by_role=me.role)
+                              payment_details={"amount_inr": body.amount_inr, "method": body.payment_method, "reference": body.reference})
     except (ValueError, PlanSaleBlocked) as err:
         _err(err)
     audit(db, request, me.id, "enroll", "membership", m.id)
@@ -147,7 +145,7 @@ def post_enroll_membership(body: EnrollMembershipIn, request: Request, db: Sessi
 
 
 @router.post("/memberships/{mid}/signoff")
-def post_signoff(mid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(doctor_signoff)):
+def post_signoff(mid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(admin_only)):
     try:
         m = sign_off_membership(db, mid, me.id)
     except ValueError as err:

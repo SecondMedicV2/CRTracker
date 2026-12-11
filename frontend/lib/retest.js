@@ -1112,9 +1112,9 @@ export function planRetestInStore(store, followup, { report = null, params = [],
       followup.retest_window_end = null;
       followup.reminder_on = null;
       followup.due_on = today;
-      followup.retest_status = "DOCTOR_TO_SET";
+      followup.retest_status = "SCHEDULE_PENDING";
       followup.retest_plan = {
-        status: "DOCTOR_TO_SET", label: "Doctor to set retest date", source: "CONDITION",
+        status: "SCHEDULE_PENDING", label: "Retest date to be scheduled", source: "CONDITION",
         primary_finding: nonLabProtocols[0], findings: [], non_lab_protocols: nonLabProtocols,
         overridden_findings: [...overriddenFindings].sort(), default_tests: [],
         protocol_tier: protocolTier, tier_meta: tmeta, ...(prevManual ? { manual_tier: prevManual } : {}), ...(prevNotified ? { urgent_notified: true } : {}), ...prevDay90,
@@ -1145,9 +1145,9 @@ export function planRetestInStore(store, followup, { report = null, params = [],
     followup.retest_window_end = null;
     followup.reminder_on = null;
     followup.due_on = today;
-    followup.retest_status = "DOCTOR_TO_SET";
+    followup.retest_status = "SCHEDULE_PENDING";
     followup.retest_plan = {
-      status: "DOCTOR_TO_SET", label: "Doctor to set retest date", source: top.source || "FINDING",
+      status: "SCHEDULE_PENDING", label: "Retest date to be scheduled", source: top.source || "FINDING",
       primary_finding: top, findings: schedules, non_lab_protocols: nonLabProtocols,
       overridden_findings: [...overriddenFindings].sort(), default_tests: defaultCodes,
       protocol_tier: protocolTier, tier_meta: tmeta, ...(prevManual ? { manual_tier: prevManual } : {}), ...(prevNotified ? { urgent_notified: true } : {}), ...prevDay90,
@@ -1198,7 +1198,7 @@ export function retestReminderTickInStore(store, nowMs = Date.now()) {
   let sent = 0;
   for (const fu of store.followups || []) {
     if (fu.suppressed_reason || DONE_STAGES.has(fu.stage)) continue;
-    if (!["AUTO_SCHEDULED", "OVERRIDDEN", "DOCTOR_SET"].includes(fu.retest_status)) continue;
+    if (!["AUTO_SCHEDULED", "OVERRIDDEN", "MANUAL_SET"].includes(fu.retest_status)) continue;
     if (!fu.reminder_on || fu.reminder_on > today || fu.reminder_sent_at) continue;
     fu.reminder_sent_at = new Date(nowMs).toISOString();
     if (!store.notifications) store.notifications = { unread: 0, items: [] };

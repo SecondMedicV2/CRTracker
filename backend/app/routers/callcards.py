@@ -15,7 +15,7 @@ from ..timeutil import today_ist
 from .patients import mobile_out
 
 router = APIRouter(tags=["call-cards"])
-staff = require("ADMIN", "DOCTOR")
+staff = require("ADMIN")
 
 
 def card_out(db: Session, c: CallCard) -> dict:
@@ -23,10 +23,9 @@ def card_out(db: Session, c: CallCard) -> dict:
     return {"id": c.id, "followup_id": c.followup_id, "version": c.version, "language": c.language, "content": c.content,
             "model": c.model, "prompt_version": c.prompt_version, "validation_status": c.validation_status,
             "validation_errors": c.validation_errors, "notice": c.notice,
-            "approved": c.doctor_approved_at is not None, "approved_at": c.doctor_approved_at,
-            "label": "AI-generated draft, doctor to confirm" if c.doctor_approved_at is None else "Approved by doctor",
+            "label": "Ready for CRM agent" if c.validation_status == "VALID" else "Needs review",
             "versions": [{"id": v.id, "version": v.version, "validation_status": v.validation_status, "edited_by": v.edited_by,
-                          "approved": v.doctor_approved_at is not None, "created_at": v.created_at} for v in versions]}
+                          "created_at": v.created_at} for v in versions]}
 
 
 def _followup(db: Session, fid: int) -> Followup:
@@ -72,30 +71,13 @@ def edit_card(cid: int, body: dict, request: Request, db: Session = Depends(get_
     return card_out(db, new)
 
 
-@router.post("/call-cards/{cid}/approve")
-def approve(cid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(require("DOCTOR"))):
-    c = db.get(CallCard, cid)
-    if not c:
-        raise HTTPException(404, "No such call card")
-    if cc.latest(db, c.followup_id).id != c.id:
-        raise HTTPException(409, "Only the latest version can be approved")
-    if c.validation_status != "VALID":
-        raise HTTPException(409, "Fix the validation problems (edit the card) before approving")
-    c.doctor_approved_by, c.doctor_approved_at = me.id, datetime.now(timezone.utc)
-    db.commit()
-    audit(db, request, me.id, "approve", "call_card", cid)
-    return card_out(db, c)
-
-
 @router.get("/followups/{fid}/caller-card")
 def caller_card(fid: int, request: Request, db: Session = Depends(get_db), me: User = Depends(current_user)):
-    """What a caller sees: identity, a non-clinical reason and the caller script. Never findings or values."""
+    """What a CRM agent sees: identity, a non-clinical reason and the caller script. Never findings or values."""
     f = _followup(db, fid)
     c = cc.latest(db, fid)
     if not c or c.validation_status != "VALID":
         raise HTTPException(409, "The call script is not ready yet")
-    if get_setting(db, "caller_script_requires_approval") and c.doctor_approved_at is None:
-        raise HTTPException(409, "The call script is waiting for doctor approval")
     p = db.get(Patient, f.patient_id)
     script = cc.render_caller_script(c.content["caller_script"], p.name, me.name, get_setting(db, "company_name"))
     root_pid = rel.canonical_patient_id(db, p.id)
@@ -153,7 +135,7 @@ def caller_card(fid: int, request: Request, db: Session = Depends(get_db), me: U
             "script": {k: v for k, v in script.items() if k != "do_not_say"}, "do_not_say": script["do_not_say"],
             "priority": f.priority, "protocol_tier_colour": tmeta["colour_token"], "protocol_tier_label": tmeta["caller_label"],
             "monitoring_due": monitoring_due,
-            "comparison_notice": "Results compared \u2014 doctor review scheduled" if has_comp else None,
+            "comparison_notice": "Results compared \u2014 follow-up scheduled" if has_comp else None,
             "comparison_date": comp_d,
             "journey_caller_label": j_caller_label,
             "program_followups": program_followups, "next_steps": next_steps,

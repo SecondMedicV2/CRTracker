@@ -129,7 +129,7 @@ def suggest_memberships(db: Session, patient_id: int) -> list[str]:
     return suggestions
 
 PAID_STATUSES = ("ACTIVE", "RENEWAL_DUE")
-SIGNOFF_PLANS = ("H360_CHRONIC",)  # clinician-supervised: a doctor must sign off before it starts
+SIGNOFF_PLANS = ("H360_CHRONIC",)  # clinician-supervised: an admin must sign off before it starts
 
 
 def _plan(db: Session, code: str) -> MembershipPlan:
@@ -163,9 +163,9 @@ def _next_status(m: Membership, paid: bool) -> str:
 
 def enroll_membership(db: Session, patient_id: int, plan_code: str, payer: str = "SELF", corporate_client_id: int | None = None,
                       enrolled_by: int | None = None, health_hub_id: int | None = None, payment_details: dict | None = None,
-                      enrolled_by_role: str = "", member_ref: str = ""):
+                      member_ref: str = ""):
     """Free is always active. Corporate members are billed to the employer. Everyone else pays at the counter;
-    Chronic also waits for a doctor's sign-off (a doctor enrolling signs off at once)."""
+    Chronic also waits for a separate admin sign-off."""
     from .outcomes import assert_plan_sale_allowed
 
     plan = _plan(db, plan_code)
@@ -179,8 +179,6 @@ def enroll_membership(db: Session, patient_id: int, plan_code: str, payer: str =
     m = Membership(patient_id=patient_id, plan_code=plan_code, status="PENDING_PAYMENT", payer=payer,
                    corporate_client_id=corporate_client_id, start_on=start_d, current_period_end=start_d + timedelta(days=30),
                    enrolled_by=enrolled_by, health_hub_id=health_hub_id, entitlements_used={}, member_ref=member_ref[:60])
-    if plan_code in SIGNOFF_PLANS and enrolled_by_role.upper() == "DOCTOR":
-        m.signed_off_by, m.signed_off_at = enrolled_by, datetime.now(timezone.utc)
     db.add(m)
     db.flush()
 
@@ -210,16 +208,16 @@ def has_paid(db: Session, m: Membership) -> bool:
     return bool(db.scalar(select(Payment.id).where(Payment.membership_id == m.id, Payment.status == "PAID").limit(1)))
 
 
-def sign_off_membership(db: Session, membership_id: int, doctor_user_id: int) -> Membership:
+def sign_off_membership(db: Session, membership_id: int, user_id: int) -> Membership:
     m = db.get(Membership, membership_id)
     if not m:
         raise ValueError("Membership not found")
     if m.plan_code not in SIGNOFF_PLANS:
-        raise ValueError("This plan does not need a doctor's sign-off")
+        raise ValueError("This plan does not need a sign-off")
     if m.status not in ("PENDING_SIGNOFF", "PENDING_PAYMENT", "ACTIVE"):
         raise ValueError(f"Cannot sign off a {m.status.lower()} membership")
     if m.signed_off_at is None:
-        m.signed_off_by, m.signed_off_at = doctor_user_id, datetime.now(timezone.utc)
+        m.signed_off_by, m.signed_off_at = user_id, datetime.now(timezone.utc)
     if m.status == "PENDING_SIGNOFF":
         m.status = _next_status(m, has_paid(db, m) or m.payer == "CORPORATE")
     db.commit()

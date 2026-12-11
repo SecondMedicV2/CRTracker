@@ -94,8 +94,8 @@ export default function MembershipCard({ patientId, role }: { patientId: string;
               </select>
             </label>
           </div>
-          {selectedPlan === "H360_CHRONIC" && role !== "DOCTOR" && (
-            <p className="text-xs text-violet-800">This plan starts only after a doctor signs it off.</p>
+          {selectedPlan === "H360_CHRONIC" && (
+            <p className="text-xs text-violet-800">This plan starts only after an admin signs it off.</p>
           )}
           <button type="submit" className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700">Confirm</button>
         </form>
@@ -126,7 +126,7 @@ export default function MembershipCard({ patientId, role }: { patientId: string;
               </div>
             )}
             <div className="flex flex-wrap gap-2">
-              {m.status === "PENDING_SIGNOFF" && role === "DOCTOR" && (
+              {m.status === "PENDING_SIGNOFF" && role === "ADMIN" && (
                 <button onClick={() => act(() => api(`/memberships/${m.id}/signoff`, { method: "POST" }))}
                   className="rounded-lg bg-violet-700 px-3 py-1 text-xs font-semibold text-white">Sign off</button>
               )}

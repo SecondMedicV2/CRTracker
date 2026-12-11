@@ -10,7 +10,7 @@ const STYLE: Record<string, string> = {
   GREEN: "border-emerald-200 bg-emerald-50 text-emerald-900",
 };
 
-/** RED / AMBER / GREEN safety triage. A RED result blocks every plan sale until a doctor clears it. */
+/** RED / AMBER / GREEN safety triage. A RED result blocks every plan sale until an admin clears it. */
 export default function TriageBadge({ followupId, role }: { followupId: string; role?: string | null }) {
   const { data, reload } = useApi<any>(`/followups/${followupId}/triage`);
   const [msg, setMsg] = useState("");
@@ -33,14 +33,14 @@ export default function TriageBadge({ followupId, role }: { followupId: string; 
           <span className="font-bold">{data.colour}</span>
           <span className="ml-2">{data.rule}</span>
         </div>
-        {data.plan_sale_blocked && role === "DOCTOR" && (
+        {data.plan_sale_blocked && role === "ADMIN" && (
           <button onClick={clear} className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800">
             I have reviewed this result: allow plans
           </button>
         )}
       </div>
-      {data.plan_sale_blocked && <p className="mt-2 text-xs font-semibold">Plan sales are blocked until a doctor clears this result.</p>}
-      {data.colour === "RED" && data.cleared && <p className="mt-2 text-xs">Cleared by a doctor.</p>}
+      {data.plan_sale_blocked && <p className="mt-2 text-xs font-semibold">Plan sales are blocked until an admin clears this result.</p>}
+      {data.colour === "RED" && data.cleared && <p className="mt-2 text-xs">Cleared.</p>}
       {msg && <p role="alert" className="mt-2 text-xs text-red-700">{msg}</p>}
     </section>
   );

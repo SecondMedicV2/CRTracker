@@ -78,7 +78,7 @@ def callcard_tick(db: Session, limit: int = 20) -> int:
     horizon = today_ist() + timedelta(days=get_setting(db, "callcard_lead_days"))
     todo = db.scalars(select(Followup).outerjoin(CallCard, CallCard.followup_id == Followup.id).where(
         CallCard.id.is_(None), Followup.suppressed_reason == "", Followup.due_on <= horizon,
-        Followup.stage.notin_(("DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER")),
+        Followup.stage.notin_(("COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED", "DECLINED", "WRONG_NUMBER")),
         ~((Followup.priority == "ROUTINE") & (Followup.retest_tier == "LOW"))).order_by(Followup.due_on).limit(limit)).all()
     made = 0
     for f in todo:

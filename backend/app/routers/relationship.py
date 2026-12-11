@@ -17,7 +17,7 @@ from ..timeutil import today_ist
 from .patients import mobile_out
 
 router = APIRouter(tags=["relationship"])
-clinical = require("ADMIN", "DOCTOR")
+clinical = require("ADMIN")
 admin_only = require("ADMIN")
 
 

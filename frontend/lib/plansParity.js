@@ -27,15 +27,15 @@ function triageOut(fu) {
   return {
     colour, cleared: !!fu.doctor_cleared_at, cleared_at: fu.doctor_cleared_at || null,
     plan_sale_blocked: colour === "RED" && !fu.doctor_cleared_at,
-    rule: { RED: "Doctor call within 60 minutes; no plan is sold until a doctor clears it.",
-      AMBER: "Doctor review within 24 hours and the matching condition plan.", GREEN: "Preventive plan; no extra tests pushed." }[colour],
+    rule: { RED: "Review within 60 minutes; no plan is sold until an admin clears it.",
+      AMBER: "Review within 24 hours and the matching condition plan.", GREEN: "Preventive plan; no extra tests pushed." }[colour],
   };
 }
 
 function saleBlocked(store, patientId) {
   return (store.followups || []).some((f) => f.patient_id === patientId && triageColour(f) === "RED" && !f.doctor_cleared_at);
 }
-const BLOCKED = "A doctor must clear this patient's critical result before any plan is sold.";
+const BLOCKED = "An admin must clear this patient's critical result before any plan is sold.";
 
 function carePlans(store) {
   if (!store.care_plans) store.care_plans = [];
@@ -160,12 +160,12 @@ export async function handlePlansRoute(ctx) {
   if ((m = path.match(/^\/followups\/(\d+)\/(triage|clear)$/))) {
     const fu = (store.followups || []).find((f) => f.id === Number(m[1]));
     if (m[2] === "triage" && method === "GET") {
-      const no = only("ADMIN", "DOCTOR"); if (no) return no;
+      const no = only("ADMIN"); if (no) return no;
       if (!fu) return reply(404, { detail: "Follow-up not found" });
       return reply(200, triageOut(fu));
     }
     if (m[2] === "clear" && method === "POST") {
-      const no = only("DOCTOR"); if (no) return no;
+      const no = only("ADMIN"); if (no) return no;
       if (!fu) return reply(404, { detail: "Follow-up not found" });
       if (!fu.doctor_cleared_at) { fu.doctor_cleared_at = new Date().toISOString(); fu.doctor_cleared_by = me.id; }
       return save("clear", "followup", fu.id, 200, triageOut(fu));
@@ -187,11 +187,11 @@ export async function handlePlansRoute(ctx) {
       from: url.searchParams.get("from") || "", to: url.searchParams.get("to") || istToday(),
       north_star: { key: "verified_health_deltas", name: "Verified health deltas (North Star)", definition: "Members with at least one biomarker improved at a retest in the period",
         value: 0, retested_members: 0, improved_share: null, note: "Computed by the Python backend" },
-      metrics: [na("plan_signed_24h", "Doctor-signed plan within 24 hours"), na("plan_active_48h", "Active plan within 48 hours"),
-        { key: "red_doctor_call_60m", name: "Doctor call on every RED result within 60 minutes", ...rate(redOk, red) },
-        na("amber_review_24h", "Doctor review of AMBER results within 24 hours"), na("retest_completion", "Retest completion in the clinical window"),
+      metrics: [na("plan_signed_24h", "Accepted plan within 24 hours"), na("plan_active_48h", "Active plan within 48 hours"),
+        { key: "red_doctor_call_60m", name: "Review of every RED result within 60 minutes", ...rate(redOk, red) },
+        na("amber_review_24h", "Review of AMBER results within 24 hours"), na("retest_completion", "Retest completion in the clinical window"),
         na("renewal_rate", "Care-plan renewal"), { key: "revenue_per_report", name: "Revenue per report", numerator: null, denominator: null, value: null, unit: "INR" },
-        na("doctor_edit_rate", "Doctor edits to AMI drafts")],
+        na("doctor_edit_rate", "Staff edits to AMI drafts")],
       triage: counts, uncleared_red: fus.filter((f) => triageColour(f) === "RED" && !f.doctor_cleared_at).length,
     });
   }
@@ -226,7 +226,7 @@ export async function handlePlansRoute(ctx) {
       by_hub: Object.entries(byHub).map(([k, d]) => ({ health_hub_id: k === "null" ? null : Number(k), ...d })) });
   }
   if (path === "/care-plans/enroll" && method === "POST") {
-    const no = only("ADMIN", "DOCTOR"); if (no) return no;
+    const no = only("ADMIN"); if (no) return no;
     const b = await body();
     const pid = Number(b.patient_id);
     if (!(store.patients || []).some((p) => p.id === pid)) return reply(404, { detail: "Patient not found" });
@@ -235,7 +235,7 @@ export async function handlePlansRoute(ctx) {
     const tier = (plan.tiers || []).find((t) => t.tier === (b.tier || "PLUS"));
     if (!tier) return reply(422, { detail: "Invalid tier for plan" });
     if (!store.plan_enrollments) store.plan_enrollments = [];
-    if (store.plan_enrollments.some((e) => e.patient_id === pid && e.plan_code === plan.code && ["SUGGESTED", "DOCTOR_ASSESSED", ...LIVE].includes(e.status))) {
+    if (store.plan_enrollments.some((e) => e.patient_id === pid && e.plan_code === plan.code && ["SUGGESTED", "ASSESSED", ...LIVE].includes(e.status))) {
       return reply(422, { detail: "This patient already has an open enrolment for this plan" });
     }
     const e = { id: nextId(store.plan_enrollments), patient_id: pid, plan_code: plan.code, tier: tier.tier, status: "SUGGESTED",
@@ -255,22 +255,22 @@ export async function handlePlansRoute(ctx) {
   if ((m = path.match(/^\/care-plans\/enrollments\/(\d+)\/(assess|pay|consume)$/)) && method === "POST") {
     const e = (store.plan_enrollments || []).find((x) => x.id === Number(m[1]));
     const action = m[2];
-    if (action === "assess") { const no = only("DOCTOR"); if (no) return no; }
+    if (action === "assess") { const no = only("ADMIN"); if (no) return no; }
     if (!e) return reply(422, { detail: "Enrollment not found" });
     const b = await body();
     const plan = carePlans(store).find((p) => p.code === e.plan_code);
     if (action === "assess") {
-      if (!["SUGGESTED", "DOCTOR_ASSESSED", "NOT_ELIGIBLE"].includes(e.status)) return reply(422, { detail: `Cannot assess a ${e.status.toLowerCase()} enrolment` });
+      if (!["SUGGESTED", "ASSESSED", "NOT_ELIGIBLE"].includes(e.status)) return reply(422, { detail: `Cannot assess a ${e.status.toLowerCase()} enrolment` });
       e.assessed_on = new Date().toISOString(); e.assessed_by = me.id;
       if (b.eligible === false) {
         e.status = "NOT_ELIGIBLE";
         e.eligibility_note_code = b.note_code || (e.plan_code === "CP06_MEDICAL_WEIGHT" ? "NOT_ELIGIBLE_FOR_MEDICAL_TREATMENT" : "NOT_ELIGIBLE");
-      } else { e.status = "DOCTOR_ASSESSED"; e.eligibility_note_code = b.note_code || ""; }
+      } else { e.status = "ASSESSED"; e.eligibility_note_code = b.note_code || ""; }
       return save("assess", "plan_enrollment", e.id, 200, enrOut(store, e, role));
     }
     if (action === "pay") {
       const renewal = [...LIVE, "ENDED"].includes(e.status);
-      if (e.status !== "DOCTOR_ASSESSED" && !renewal) return reply(422, { detail: "A doctor must assess the patient before this plan can be paid for" });
+      if (e.status !== "ASSESSED" && !renewal) return reply(422, { detail: "The patient must be assessed before this plan can be paid for" });
       if (saleBlocked(store, e.patient_id)) return reply(409, { detail: BLOCKED });
       const tier = (plan?.tiers || []).find((t) => t.tier === e.tier);
       if (!tier) return reply(422, { detail: "Invalid tier for plan" });
@@ -375,7 +375,6 @@ export async function handlePlansRoute(ctx) {
     const x = { id: nextId(store.memberships), patient_id: pid, plan_code: plan.code, payer, corporate_client_id: b.corporate_client_id || null,
       health_hub_id: b.health_hub_id || null, start_on: istToday(), current_period_end: addDays(istToday(), 30), entitlements_used: {},
       renewal_count: 0, enrolled_by: me.id };
-    if (SIGNOFF_PLANS.includes(plan.code) && role === "DOCTOR") { x.signed_off_at = new Date().toISOString(); x.signed_off_by = me.id; }
     store.memberships.push(x);
     let paid = plan.price_inr_monthly === 0 || payer === "CORPORATE";
     if (!paid && Number(b.amount_inr) > 0) {
@@ -388,7 +387,7 @@ export async function handlePlansRoute(ctx) {
   if ((m = path.match(/^\/memberships\/(\d+)\/(signoff|payments|status|consume|online-order|online-confirm)$/)) && method === "POST") {
     const x = (store.memberships || []).find((y) => y.id === Number(m[1]));
     const action = m[2];
-    if (action === "signoff") { const no = only("DOCTOR"); if (no) return no; }
+    if (action === "signoff") { const no = only("ADMIN"); if (no) return no; }
     if (action === "status") { const no = only("ADMIN"); if (no) return no; }
     if (action === "online-order" || action === "online-confirm") {
       return reply(409, { detail: "Online payments are switched off. Record a counter payment instead." });
@@ -397,7 +396,7 @@ export async function handlePlansRoute(ctx) {
     const b = await body();
     const paid = () => (store.payments || []).some((p) => p.membership_id === x.id && p.status === "PAID");
     if (action === "signoff") {
-      if (!SIGNOFF_PLANS.includes(x.plan_code)) return reply(422, { detail: "This plan does not need a doctor's sign-off" });
+      if (!SIGNOFF_PLANS.includes(x.plan_code)) return reply(422, { detail: "This plan does not need a sign-off" });
       if (!x.signed_off_at) { x.signed_off_at = new Date().toISOString(); x.signed_off_by = me.id; }
       if (x.status === "PENDING_SIGNOFF") x.status = nextMemStatus(x, paid() || x.payer === "CORPORATE");
       return save("signoff", "membership", x.id, 200, memOut(store, x, role));

@@ -9,7 +9,7 @@ from app.seed_data import CALLER_FORBIDDEN, CRITICAL_VALUES, RETEST_TIERS, TEST_
 from app.timeutil import today_ist
 from tests.test_followups import A1C_SEV, fu_of
 from tests.test_retest import _make_report
-from tests.test_workflow import doctor as make_doctor
+from tests.test_workflow import crm_agent as make_agent
 
 API = "/api/v1"
 
@@ -79,8 +79,8 @@ def test_all_findings_and_variants_map_to_tiers_preserving_retest_tier():
         assert f.protocol_tier == "LONG_TERM"
 
 
-def test_urgent_sorting_never_parked_notifications_and_sla_escalation(admin, doctor):
-    make_doctor(admin, "Dr One")
+def test_urgent_sorting_never_parked_notifications_and_sla_escalation(admin, caller):
+    make_agent(admin, "Agent One")
     # High-score metabolic follow-up created first
     oid_a1c, _, _ = _make_report([A1C_SEV], days_ago=95, mobile="9611100001")
     # Low-score mild creatinine follow-up: must STILL be URGENT, never parked, and sorted first!
@@ -91,17 +91,17 @@ def test_urgent_sorting_never_parked_notifications_and_sla_escalation(admin, doc
         cr_id, a1c_id = f_cr.id, f_a1c.id
         assert f_cr.protocol_tier == "URGENT" and f_cr.retest_tier == "LOW"
 
-    # URGENT never parked in low_potential, sorts first in /followups and /doctor/queue
+    # URGENT never parked in low_potential, sorts first in /followups and /agent/queue
     rows = admin.get(f"{API}/followups").json()
     assert rows[0]["id"] == cr_id and [r["id"] for r in rows] == [cr_id, a1c_id]
     assert cr_id not in [r["id"] for r in admin.get(f"{API}/followups", params={"view": "low_potential"}).json()]
     assert [r["id"] for r in admin.get(f"{API}/followups", params={"protocol_tier": "URGENT"}).json()] == [cr_id]
 
-    dq = doctor.get(f"{API}/doctor/queue", params={"protocol_tier": "URGENT"}).json()
-    assert [x["id"] for x in dq] == [cr_id]
+    aq = admin.get(f"{API}/agent/queue", params={"protocol_tier": "URGENT"}).json()
+    assert [x["id"] for x in aq] == [cr_id]
 
-    # URGENT notified both assigned doctor and admins
-    assert any(n["urgent"] and "Urgent retest needed" in n["text"] for n in doctor.get(f"{API}/notifications").json()["items"])
+    # URGENT notified both assigned agent and admins
+    assert any(n["urgent"] and "Urgent retest needed" in n["text"] for n in caller.get(f"{API}/notifications").json()["items"])
     assert any(n["urgent"] and "Urgent retest needed" in n["text"] for n in admin.get(f"{API}/notifications").json()["items"])
 
     # Dashboard shows urgent_24h strip & summary shows per-tier open counts
@@ -122,30 +122,30 @@ def test_urgent_sorting_never_parked_notifications_and_sla_escalation(admin, doc
     assert any("SLA overdue" in n["text"] for n in admin.get(f"{API}/notifications").json()["items"])
 
 
-def test_tier_window_validation_manual_urgent_patient_and_caller_safety(admin, caller, doctor):
-    make_doctor(admin, "Dr One")
+def test_tier_window_validation_manual_urgent_patient_and_caller_safety(admin, caller):
+    make_agent(admin, "Agent One")
     today = today_ist()
     oid, pid, _ = _make_report([A1C_SEV], days_ago=0, mobile="9622200001")
     fid = fu_of(oid).id
 
     # Outside METABOLIC tier window (56-84d) without override reason -> 422; inside (60d) -> 200
-    assert doctor.patch(f"{API}/followups/{fid}", json={"retest_date": (today + timedelta(days=10)).isoformat()}).status_code == 422
-    assert doctor.patch(f"{API}/followups/{fid}", json={"retest_date": (today + timedelta(days=60)).isoformat()}).status_code == 200
+    assert admin.patch(f"{API}/followups/{fid}", json={"retest_date": (today + timedelta(days=10)).isoformat()}).status_code == 422
+    assert admin.patch(f"{API}/followups/{fid}", json={"retest_date": (today + timedelta(days=60)).isoformat()}).status_code == 200
 
     # With reason -> audited override allowed
-    ov = doctor.patch(f"{API}/followups/{fid}", json={
+    ov = admin.patch(f"{API}/followups/{fid}", json={
         "retest_date": (today + timedelta(days=10)).isoformat(),
         "retest_override_reason": "CLINICAL_JUDGMENT",
     })
     assert ov.status_code == 200 and ov.json()["retest_status"] == "OVERRIDDEN"
 
-    # Doctor marks follow-up URGENT by hand -> URGENT notification sent
-    up = doctor.patch(f"{API}/followups/{fid}", json={"protocol_tier": "URGENT"})
+    # Admin marks follow-up URGENT by hand -> URGENT notification sent
+    up = admin.patch(f"{API}/followups/{fid}", json={"protocol_tier": "URGENT"})
     assert up.status_code == 200 and up.json()["protocol_tier"] == "URGENT"
     assert any(n["urgent"] and f"id={fid}" in n["link"] for n in admin.get(f"{API}/notifications").json()["items"])
 
     # Patient endpoint carries tier badge fields
-    pat = doctor.get(f"{API}/patients/{pid}").json()
+    pat = admin.get(f"{API}/patients/{pid}").json()
     assert pat["protocol_tier"] == "URGENT" and pat["protocol_tier_colour"] == "red"
     assert pat["reports"][0]["protocol_tier"] == "URGENT"
 
@@ -161,4 +161,3 @@ def test_tier_window_validation_manual_urgent_patient_and_caller_safety(admin, c
     assert "protocol_tier" not in caller_row
     assert caller.get(f"{API}/followups", params={"protocol_tier": "URGENT"}).status_code == 403
     assert caller.get(f"{API}/retesting-protocol/summary").status_code == 403
-    assert doctor.get(f"{API}/retesting-protocol/summary").status_code == 403

@@ -5,15 +5,15 @@ patients.source_channel / source_ref_id / corporate_client_id; care_touchpoints.
 followups.doctor_cleared_at / doctor_cleared_by (safety gate); import_batches.message;
 monitoring_schedules.note widened to 300 and users.role widened to 20 to match the models.
 
-Revision ID: 0020
-Revises: 0019
+Revision ID: 0021
+Revises: 0020
 Create Date: 2026-11-28
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0020"
-down_revision = "0019"
+revision = "0021"
+down_revision = "0020"
 branch_labels = None
 depends_on = None
 
@@ -159,7 +159,7 @@ def upgrade() -> None:
     sa.Column('tier', sa.String(length=20), nullable=False),
     sa.Column('status', sa.String(length=30), nullable=False),
     sa.Column('health_hub_id', sa.Integer(), nullable=True),
-    sa.Column('assessed_by_doctor_id', sa.Integer(), nullable=True),
+    sa.Column('assessed_by_user_id', sa.Integer(), nullable=True),
     sa.Column('assessed_on', sa.DateTime(timezone=True), nullable=True),
     sa.Column('eligibility_note_code', sa.String(length=60), nullable=False),
     sa.Column('period_start', sa.Date(), nullable=True),
@@ -174,14 +174,14 @@ def upgrade() -> None:
     sa.Column('created_by', sa.Integer(), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['assessed_by_doctor_id'], ['doctors.id'], ),
+    sa.ForeignKeyConstraint(['assessed_by_user_id'], ['users.id'], ),
     sa.ForeignKeyConstraint(['health_hub_id'], ['health_hubs.id'], ),
     sa.ForeignKeyConstraint(['patient_id'], ['patients.id'], ),
     sa.ForeignKeyConstraint(['payment_id'], ['payments.id'], ),
     sa.ForeignKeyConstraint(['plan_code'], ['care_plans.code'], ),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_index(op.f('ix_plan_enrollments_assessed_by_doctor_id'), 'plan_enrollments', ['assessed_by_doctor_id'], unique=False)
+    op.create_index(op.f('ix_plan_enrollments_assessed_by_user_id'), 'plan_enrollments', ['assessed_by_user_id'], unique=False)
     op.create_index(op.f('ix_plan_enrollments_health_hub_id'), 'plan_enrollments', ['health_hub_id'], unique=False)
     op.create_index(op.f('ix_plan_enrollments_patient_id'), 'plan_enrollments', ['patient_id'], unique=False)
     op.create_index(op.f('ix_plan_enrollments_payment_id'), 'plan_enrollments', ['payment_id'], unique=False)

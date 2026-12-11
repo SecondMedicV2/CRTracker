@@ -157,7 +157,7 @@ function CallerCardInner({ id }: { id: string }) {
       <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-teal-950">
         <p className="font-semibold">Reason for call</p>
         <p className="mt-1">{c.reason_for_call}</p>
-        <p className="mt-2">Arrange a doctor follow-up for questions about report values, which parameters to watch, or precautions to take.</p>
+        <p className="mt-2">Help the customer book their follow-up test, review care plans, or schedule a callback.</p>
         {rel && (
           <p className="mt-2 text-xs font-medium text-teal-900">
             Relationship status: <span className="rounded bg-white px-2 py-0.5 font-semibold">{rel.status}</span>
@@ -214,7 +214,7 @@ function CallerCardInner({ id }: { id: string }) {
         <section id="call-script" aria-labelledby="call-script-heading" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <div>
             <h2 id="call-script-heading" className="text-lg font-semibold">Call guide</h2>
-            <p className="mt-1 text-slate-600">Place the call through your CRM or phone. Confirm the customer’s identity, then explain the follow-up and offer a doctor call.</p>
+            <p className="mt-1 text-slate-600">Place the call through your CRM or phone. Confirm the customer’s identity, explain the follow-up, and coordinate their booking or callback.</p>
           </div>
           <ol className="list-decimal space-y-3 pl-5 marker:font-semibold marker:text-teal-800">
             {STEPS.map(([key, label]) => <li key={key} className="pl-1"><h3 className="font-semibold">{label}</h3><p className="mt-1 text-slate-700">{c.script[key]}</p></li>)}

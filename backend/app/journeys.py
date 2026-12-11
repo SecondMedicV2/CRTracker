@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from . import assign, compare as compare_svc, followup as fu_svc, messaging, programs as prog_svc, relationship as rel, retest as retest_svc, status as ord_status, trends as trends_svc
 from .analysis import load_rules
-from .models import (Appointment, CallLog, CareJourney, CareTouchpoint, ClinicalTask, Followup, HomeReading, JourneyStep,
+from .models import (CallLog, CareJourney, CareTouchpoint, ClinicalTask, Followup, HomeReading, JourneyStep,
                      Order, OutboundMessage, Patient, ProgramRecommendation, RefillSchedule, Report, ReportParameter,
                      RetestRecommendation, RuleSet, User)
 from .seed_data import JOURNEY_TEMPLATES, RETEST_PROTOCOLS
@@ -146,11 +146,10 @@ def build_journey(
     a1c_cur = db.scalar(select(ReportParameter).where(ReportParameter.report_id == report.id, ReportParameter.param_code == "HBA1C"))
     initial_hba1c = float(a1c_cur.value_num) if a1c_cur and a1c_cur.value_num is not None else None
 
-    # Day 1-7 status & doctor confirmation
+    # Day 1-7 status & follow-up completion
     doc_done = bool(followup and (
-        followup.stage in ("DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED")
-        or db.scalar(select(Appointment.id).where(Appointment.followup_id == followup.id, Appointment.status == "DONE").limit(1))
-        or db.scalar(select(CallLog.id).where(CallLog.followup_id == followup.id, CallLog.outcome == "DOCTOR_DONE").limit(1))
+        followup.stage in ("COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED")
+        or db.scalar(select(CallLog.id).where(CallLog.followup_id == followup.id, CallLog.outcome == "COMPLETED").limit(1))
     ))
     hba1c_proto = next((p for p in (rules.get("retest_protocols") or RETEST_PROTOCOLS) if isinstance(p, dict) and p.get("finding_code") == "HIGH_HBA1C"), {})
     proto_requires_ind = bool(hba1c_proto.get("requires_indication"))
@@ -487,7 +486,6 @@ def sync_journey_events(
 
         recs = list(db.scalars(select(RetestRecommendation).where(RetestRecommendation.followup_id == fu.id)))
         progs = list(db.scalars(select(ProgramRecommendation).where(ProgramRecommendation.followup_id == fu.id)))
-        appts = list(db.scalars(select(Appointment).where(Appointment.followup_id == fu.id)))
         calls = list(db.scalars(select(CallLog).where(CallLog.followup_id == fu.id).order_by(CallLog.started_at.asc(), CallLog.id.asc())))
 
         # D0: READY + analysed
@@ -495,12 +493,11 @@ def sync_journey_events(
             _complete_step(steps["D0_ANALYSED"], "report_ready_analysed", j.started_on)
             updated += 1
 
-        # D1: recommendations generated AND doctor/dietitian consultation done
+        # D1: recommendations generated AND CRM follow-up call completed
         recs_generated = bool(progs or recs or (fu.finding_codes or []))
         consult_done = (
-            fu.stage in ("DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED")
-            or any(a.status == "DONE" for a in appts)
-            or any(c.outcome == "DOCTOR_DONE" for c in calls)
+            fu.stage in ("COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED")
+            or any(c.outcome == "COMPLETED" for c in calls)
         )
         if "D1_RECOMMEND" in steps and recs_generated and consult_done:
             _complete_step(steps["D1_RECOMMEND"], "consultation_and_recommendations_done", today)
@@ -547,7 +544,7 @@ def sync_journey_events(
                 ).limit(1)
             )
             if sent_msg or fu.reminder_sent_at is not None or any(
-                c.outcome != "DOCTOR_DONE"
+                c.outcome != "COMPLETED"
                 and not (c.notes or "").startswith(("step:D30", "step:D60"))
                 and to_ist_date(c.started_at) >= d75.due_on
                 for c in calls
@@ -599,8 +596,7 @@ def sync_journey_events(
             comp_on = steps["D91_COMPARE"].completed_on or today
             plan_updated = (
                 (fu.next_followup_on is not None and fu.next_followup_on > comp_on)
-                or any(a.status == "DONE" and to_ist_date(a.slot_start) >= comp_on for a in appts)
-                or any(c.outcome == "DOCTOR_DONE" and to_ist_date(c.started_at) >= comp_on for c in calls)
+                or any(c.outcome == "COMPLETED" and to_ist_date(c.started_at) >= comp_on for c in calls)
                 or any(r.source == "DOCTOR" and r.created_at and to_ist_date(r.created_at) >= comp_on and r.comparison_report_id is None for r in recs)
             )
             if plan_updated:
@@ -670,17 +666,17 @@ def record_checkin(
                 followup_id=followup.id,
                 condition_code=_condition_group(followup),
                 task_type="JOURNEY_ESCALATION",
-                title="Doctor review requested after patient check-in",
+                title="Review requested after patient check-in",
                 details=f"Codes: {code_lbl}",
                 selected_tests=[],
                 status="OPEN",
-                assigned_doctor_id=followup.assigned_doctor_id,
+                assigned_user_id=None,
             )
             db.add(task)
             db.flush()
-            doc_ids = assign.doctor_users(db, followup.assigned_doctor_id) if followup.assigned_doctor_id else assign.doctor_users(db)
-            if doc_ids:
-                assign.notify(db, doc_ids, "Patient check-in flagged clinical review", f"/followups/view?id={followup.id}", urgent=True)
+            admin_ids = assign.admin_users(db)
+            if admin_ids:
+                assign.notify(db, admin_ids, "Patient check-in flagged review", f"/followups/view?id={followup.id}", urgent=True)
         else:
             task = existing_task
 
@@ -761,11 +757,11 @@ def scheduler_tick(db: Session, now: datetime | None = None) -> dict[str, int]:
                     step.task_ref = f"caller_task:{j.id}:{step.step_code}"
                     tasks_created += 1
                 elif owner in ("DOCTOR", "DIETITIAN"):
-                    doc_ids = assign.doctor_users(db, fu.assigned_doctor_id if fu else None)
-                    if doc_ids:
+                    admin_ids = assign.admin_users(db)
+                    if admin_ids:
                         link = f"/followups/view?id={j.followup_id}" if j.followup_id else f"/patients/view?id={j.patient_id}"
-                        assign.notify(db, doc_ids, s_def.get("clinical_label", step.step_code)[:180], link)
-                        step.task_ref = f"doc_notif:{j.id}:{step.step_code}"
+                        assign.notify(db, admin_ids, s_def.get("clinical_label", step.step_code)[:180], link)
+                        step.task_ref = f"admin_notif:{j.id}:{step.step_code}"
                         tasks_created += 1
 
     db.commit()

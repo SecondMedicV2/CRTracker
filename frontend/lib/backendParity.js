@@ -793,12 +793,12 @@ export function computeScorecard(store, query = {}) {
   const refillsOk = refills.filter((r) => day(r.next_refill_on) >= todayIst()).length;
   const pairs = new Map();
   for (const f of store.followups || []) {
-    if (f.assigned_doctor_id && s.pids.has(f.patient_id)) {
-      const k = `${f.assigned_doctor_id}:${f.patient_id}`;
+    if (f.assigned_agent_id && s.pids.has(f.patient_id)) {
+      const k = `${f.assigned_agent_id}:${f.patient_id}`;
       pairs.set(k, (pairs.get(k) || 0) + 1);
     }
   }
-  const docPatients = new Set([...pairs.keys()].map((k) => k.split(":")[1]));
+  const agentPatients = new Set([...pairs.keys()].map((k) => k.split(":")[1]));
   const longitudinal = new Set([...pairs.entries()].filter(([, n]) => n >= 2).map(([k]) => k.split(":")[1]));
   const a = ami(store, s);
   const hubs = (store.health_hubs || []).filter((h) => h.active !== false).length;
@@ -830,10 +830,10 @@ export function computeScorecard(store, query = {}) {
       { label: "Tested patients who entered ongoing care %", value: showPct(pct(entered, tested.size)), numerator: cnt(entered), denominator: tested.size }),
     dim("Pharmacy", "Medicine purchase", "Prescription management and refill continuity", na("One-off medicine orders (no pharmacy order data)"),
       { label: "Active refills not overdue %", value: showPct(pct(refillsOk, refills.length)), numerator: refillsOk, denominator: refills.length }),
-    dim("Doctors", "Individual consultation", "Longitudinal clinical relationship",
-      { label: "Patients seen once by their doctor %", value: showPct(pct(docPatients.size - longitudinal.size, docPatients.size)) },
-      { label: "Seen ≥ 2 times by the same doctor %", value: showPct(pct(longitudinal.size, docPatients.size)),
-        numerator: cnt(longitudinal.size), denominator: docPatients.size }),
+    dim("CRM Agents", "Individual follow-up call", "Longitudinal care relationship",
+      { label: "Patients followed up once by their agent %", value: showPct(pct(agentPatients.size - longitudinal.size, agentPatients.size)) },
+      { label: "Followed up ≥ 2 times by the same agent %", value: showPct(pct(longitudinal.size, agentPatients.size)),
+        numerator: cnt(longitudinal.size), denominator: agentPatients.size }),
     dim("AMI", "Workflow automation", "Continuous care coordination", na("Tasks automated (not tracked)"),
       { label: "Journey steps done on time %", value: showPct(a.steps_on_time_pct), numerator: a.steps_on_time, denominator: a.steps_due }),
     dim("Health Hubs", "Service delivery locations", "Patient enrollment and care-management centers",

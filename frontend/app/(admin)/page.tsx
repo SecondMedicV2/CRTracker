@@ -7,8 +7,7 @@ import { useApi } from "@/lib/useApi";
 
 const SHORTCUTS: Record<Role, string[]> = {
   ADMIN: ["/dashboard", "/import", "/followups"],
-  CALLER: ["/followups", "/identity"],
-  DOCTOR: ["/doctor-queue", "/followups", "/reports"],
+  CALLER: ["/agent-queue", "/followups", "/identity"],
 };
 
 function ClinicalSignoff() {
@@ -16,9 +15,9 @@ function ClinicalSignoff() {
   const pending = data?.filter((rule) => rule.pending_signoff).length ?? 0;
   return pending > 0 && (
     <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-      <p className="font-semibold">Clinical sign-off pending</p>
-      <p className="mt-1">A doctor must approve {pending === 1 ? "1 rule set" : `${pending} rule sets`} before production use.</p>
-      <Link href="/rules" className="mt-2 inline-block font-semibold underline">Review medical rules</Link>
+      <p className="font-semibold">Rule sign-off pending</p>
+      <p className="mt-1">An admin must approve {pending === 1 ? "1 rule set" : `${pending} rule sets`} before production use.</p>
+      <Link href="/rules" className="mt-2 inline-block font-semibold underline">Review rules</Link>
     </div>
   );
 }

@@ -17,8 +17,8 @@ from .insights import _csv
 from .patients import mobile_out
 
 router = APIRouter(tags=["extended"])
-clinical = require("ADMIN", "DOCTOR")
-staff3 = require("ADMIN", "DOCTOR", "CALLER")
+clinical = require("ADMIN")
+staff3 = require("ADMIN", "CALLER")
 
 
 def _patient(db: Session, pid: int) -> Patient:
@@ -38,7 +38,7 @@ def _reeval(db: Session, pid: int) -> None:
     for fu in db.scalars(select(Followup).where(Followup.patient_id == pid, Followup.suppressed_reason == "", Followup.stage.notin_(fu_svc.DONE_STAGES))):
         if fu.retest_status != "OVERRIDDEN":
             retest_svc.plan_retest(db, fu)
-            if fu.retest_status == "DOCTOR_TO_SET":
+            if fu.retest_status == "SCHEDULE_PENDING":
                 assign_svc.assign(db, fu)
 
 
@@ -308,7 +308,7 @@ def add_home_reading(pid: int, body: ReadingIn, request: Request, db: Session = 
     db.flush()
     alert = ext.check_home_reading_alert(kind, body.values)
     if alert:
-        assign.notify(db, assign.doctor_users(db), "Home monitoring alert", f"/patients/view?id={p.id}", urgent=True)
+        assign.notify(db, assign.admin_users(db), "Home monitoring alert", f"/patients/view?id={p.id}", urgent=True)
     _reeval(db, p.id)
     db.commit()
     audit(db, request, me.id, "create", "home_reading", hr.id)
@@ -333,7 +333,7 @@ async def import_home_readings(pid: int, request: Request, file: UploadFile = Fi
         if ext.check_home_reading_alert(item["kind"], item["values"]):
             alerts += 1
     if alerts:
-        assign.notify(db, assign.doctor_users(db), "Home monitoring alert", f"/patients/view?id={p.id}", urgent=True)
+        assign.notify(db, assign.admin_users(db), "Home monitoring alert", f"/patients/view?id={p.id}", urgent=True)
     _reeval(db, p.id)
     db.commit()
     audit(db, request, me.id, "import", "home_readings", f"{p.id}:{len(items)}")

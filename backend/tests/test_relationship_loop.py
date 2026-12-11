@@ -22,6 +22,5 @@ def test_relationship_loop_computation(admin):
     assert "transaction_cohort" in data
     assert "ami_coordination" in data
 
-def test_loop_rbac(admin, doctor, caller):
-    assert doctor.get("/api/v1/relationship/loop").status_code == 403
+def test_loop_rbac(admin, caller):
     assert caller.get("/api/v1/relationship/loop").status_code == 403

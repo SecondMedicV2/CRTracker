@@ -309,13 +309,13 @@ def generate_rules_insight(data: dict) -> dict:
     ]
     if data.get("is_interim"):
         overview_sentences.append("This is an interim or partial report; final confirmation should be checked upon receipt of complete testing.")
-    overview_sentences.append("Results within the printed reference ranges do not by themselves indicate complete clinical wellness; the doctor reviews every report.")
+    overview_sentences.append("Results within the printed reference ranges do not by themselves indicate complete clinical wellness; a qualified clinician should review reports when symptoms exist.")
     overview = " ".join(overview_sentences)
 
     defects: list[dict] = []
     flagged = abnormal + review
     for r in flagged:
-        what = r["what_it_measures"] or "General information for this test is not in the standard list; the doctor will explain it."
+        what = r["what_it_measures"] or "General information for this test is not in the standard list; clinical review is recommended."
         val_str = f"{r['value']}{' ' + r['unit'] if r['unit'] else ''}"
         if r["status"] == "REVIEW_REQUIRED":
             expl = f"{r['name']} {val_str} needs manual review: {r['reasons'][0] if r['reasons'] else 'reference range missing or ambiguous'}."
@@ -323,7 +323,7 @@ def generate_rules_insight(data: dict) -> dict:
         else:
             word = "above" if r["status"] == "HIGH" else "below"
             rng_str = f" ({r['ref_text']})" if r["ref_text"] else ""
-            expl = f"{r['name']} {val_str} is {word} the laboratory's printed reference range{rng_str}. A result outside the range does not by itself confirm a condition; the doctor will review it."
+            expl = f"{r['name']} {val_str} is {word} the laboratory's printed reference range{rng_str}. A result outside the range does not by itself confirm a condition; clinical correlation is advised."
             is_crit = any(h["param_id"] == int(r["ref"]) for h in critical_hits if "param_id" in h)
             prio = "HIGH" if (is_crit or r["severity"] == "severe") else ("MEDIUM" if r["severity"] == "moderate" else "LOW")
 
@@ -353,17 +353,17 @@ def generate_rules_insight(data: dict) -> dict:
 
     caller_q = [
         "Have you received your laboratory report and had a chance to view it?",
-        "Have you discussed these test results with your treating doctor yet?",
-        "Would you like our team to schedule a consultation with our doctor to review the report?",
+        "Have you discussed these test results with your physician yet?",
+        "Would you like our team to help schedule your follow-up test or wellness care plan?",
         "Have you experienced any new, unusual, or changing physical symptoms recently?",
         "Are you currently taking any prescribed regular medications or daily supplements?",
     ]
 
-    # Doctor connect priority: URGENT if critical hits, else PRIORITY if defects, else ROUTINE
+    # Priority: URGENT if critical hits, else PRIORITY if defects, else ROUTINE
     if critical_hits:
         dc_priority = "URGENT"
         dc_source = "rule"
-        dc_reason = f"{len(critical_hits)} result(s) meet doctor-approved critical urgent criteria ({critical_hits[0]['label']})."
+        dc_reason = f"{len(critical_hits)} result(s) meet approved critical urgent criteria ({critical_hits[0]['label']})."
         dc_hours = 4
     elif defects:
         dc_priority = "PRIORITY"
@@ -414,7 +414,7 @@ def generate_rules_insight(data: dict) -> dict:
         "red_flag_protocol": (
             "If the patient reports warning symptoms (chest pain, breathlessness at rest, fainting, "
             "black or bloody stools, heavy bleeding, or acute confusion), advise immediate emergency medical care "
-            "and escalate to the doctor on call without delay."
+            "and escalate to the CRM supervisor without delay."
         ),
         "limitations": (
             "Laboratory reference ranges represent population statistics. Individual findings must be clinically "

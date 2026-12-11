@@ -303,9 +303,9 @@ def _ensure_hypertension_actions(db: Session, patient_id: int, doctor_id: int, t
             details="Select laboratory tests based on current medicines and comorbidities.",
             selected_tests=[],
             status="OPEN",
-            assigned_doctor_id=fu.assigned_doctor_id if fu else None,
+            assigned_user_id=None,
         ))
-        recips = assign.doctor_users(db, fu.assigned_doctor_id if fu else None)
+        recips = assign.admin_users(db)
         if recips:
             assign.notify(db, recips, "Choose lab tests for confirmed condition", f"/patients/view?id={patient_id}")
 

@@ -4,27 +4,23 @@ from sqlalchemy import func, select
 
 from app import callcard as cc, db as dbmod, privacy, relationship as rel
 from app.analysis import load_rules
-from app.models import (Appointment, AuditLog, CareTouchpoint, Followup, Order, Patient, PatientBucket, Report,
+from app.models import (AuditLog, CareTouchpoint, Followup, Order, Patient, PatientBucket, Report,
                         RetestRecommendation)
 from app.timeutil import today_ist
 from tests.test_followups import A1C_SEV, HB_OK, LDL, fu_of, make
-from tests.test_workflow import doctor as make_doctor
+from tests.test_workflow import crm_agent
 
 API = "/api/v1"
 
 
-def test_sync_touchpoints_idempotent_and_merges_patients(admin, doctor):
-    doc_id = make_doctor(admin, "Dr Rel")
+def test_sync_touchpoints_idempotent_and_merges_patients(admin, caller):
+    crm_agent(admin, "Agent Rel")
     o1 = make([A1C_SEV], days_ago=40, name="Meera Nair", mobile="9876501111")
     fu = fu_of(o1)
     pid = fu.patient_id
-    admin.post(f"{API}/followups/{fu.id}/consent")
-    admin.post(f"{API}/followups/{fu.id}/calls", json={
-        "outcome": "BOOKED", "doctor_id": doc_id,
-        "slot_start": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(), "slot_minutes": 15,
-    })
-    admin.post(f"{API}/followups/{fu.id}/doctor-outcome", json={
-        "outcome": "DOCTOR_DONE", "retest_codes": ["HBA1C"],
+    caller.post(f"{API}/followups/{fu.id}/consent")
+    caller.post(f"{API}/followups/{fu.id}/calls", json={
+        "outcome": "COMPLETED", "notes": "Done", "retest_codes": ["HBA1C"],
         "next_followup_on": (today_ist() + timedelta(days=60)).isoformat(),
     })
     with dbmod.SessionLocal() as db:
@@ -86,34 +82,31 @@ def test_next_best_step_rules_and_caller_safety():
     assert rel.next_best_step([tp("DIAGNOSTICS", 10)], [norm_rep], [], "NEW", steps, today)["code"] == "PREVENTIVE_SCREENING"
 
 
-def test_role_filtering_manual_touchpoints_summary_and_audit(admin, doctor, caller):
+def test_role_filtering_manual_touchpoints_summary_and_audit(admin, caller):
     o = make([A1C_SEV], days_ago=10, name="Kavita Joshi", mobile="9876543210")
     pid = fu_of(o).patient_id
 
     # Manual touchpoint lifecycle
-    r = doctor.post(f"{API}/patients/{pid}/touchpoints", json={"service_code": "DIETITIAN_PLAN", "amount_inr": 9999})
-    assert r.status_code == 201 and "amount_inr" not in r.json()
+    r = admin.post(f"{API}/patients/{pid}/touchpoints", json={"service_code": "DIETITIAN_PLAN", "amount_inr": 9999})
+    assert r.status_code == 201 and "amount_inr" in r.json()
     tp_id = r.json()["id"]
     assert caller.post(f"{API}/patients/{pid}/touchpoints", json={"service_code": "DIETITIAN_PLAN"}).status_code == 403
 
     # Role filtering on GET /relationship
     adm_view = admin.get(f"{API}/patients/{pid}/relationship").json()
-    doc_view = doctor.get(f"{API}/patients/{pid}/relationship").json()
     cal_view = caller.get(f"{API}/patients/{pid}/relationship").json()
     assert "total_amount_inr" in adm_view and any("amount_inr" in t for t in adm_view["touchpoints"])
-    assert "total_amount_inr" not in doc_view and all("amount_inr" not in t for t in doc_view["touchpoints"])
     assert set(cal_view) == {"patient_id", "patient_name", "mobile", "status", "last_touchpoint_on", "next_step"}
     assert cal_view["mobile"].startswith("X") and set(cal_view["next_step"]) == {"caller_label"}
 
     # Auto touchpoint cannot be deleted, manual can
     auto_id = next(t["id"] for t in adm_view["touchpoints"] if t["source"] == "AUTO")
-    assert doctor.delete(f"{API}/touchpoints/{auto_id}").status_code == 409
+    assert admin.delete(f"{API}/touchpoints/{auto_id}").status_code == 409
     assert caller.delete(f"{API}/touchpoints/{tp_id}").status_code == 403
-    assert doctor.delete(f"{API}/touchpoints/{tp_id}").status_code == 200
+    assert admin.delete(f"{API}/touchpoints/{tp_id}").status_code == 200
 
     # Summary access
     assert caller.get(f"{API}/relationship/summary").status_code == 403
-    assert doctor.get(f"{API}/relationship/summary").status_code == 403
     summ = admin.get(f"{API}/relationship/summary").json()
     assert summ["total_patients"] >= 1 and "stage_coverage_pct" in summ
 

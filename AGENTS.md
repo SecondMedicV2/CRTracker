@@ -16,7 +16,7 @@ This file provides core instructions, build/test commands, architectural guardra
 
 - **Backend**: Python / FastAPI / SQLAlchemy / Alembic / SQLite (local) / PostgreSQL (production). Located in `backend/app/`.
 - **Frontend**: Next.js / React / TypeScript / Tailwind CSS. Located in `frontend/app/` and `frontend/components/`.
-- **Core Domain**: Turns lab reports into prepared follow-up call cards, risk analysis, and triage queues for administrators, callers, and doctors.
+- **Core Domain**: Turns lab reports into prepared follow-up call cards, risk analysis, and triage queues for administrators and CRM agents (callers).
 
 ---
 
@@ -25,7 +25,7 @@ This file provides core instructions, build/test commands, architectural guardra
 CRTracker handles sensitive health data and follows strict security and privacy standards. When modifying code, adhere strictly to the following protocols:
 
 1. **Server-Side Role Enforcement & Access Matrix**:
-   - Every API endpoint must enforce role checks (`anonymous`, `caller`, `doctor`, `admin`).
+   - Every API endpoint must enforce role checks (`anonymous`, `caller`, `admin`).
    - `backend/tests/test_security.py` validates the complete RBAC matrix and will fail if a route is added without proper authorization definitions. Never bypass server-side checks.
 2. **Patient Data Privacy & Masking**:
    - **Callers**: Must **never** see clinical data (reports, trends, clinical rules, drug/disease names, diagnosis digits). Follow-up rows hold only name, masked mobile, dates, and stage.

@@ -101,7 +101,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               {notes.unread > 0 && <button type="button" className="text-xs text-sky-700 underline font-medium" onClick={markRead} disabled={markingRead}>{markingRead ? "Marking as read…" : "Mark all read"}</button>}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-x-2 px-2 pt-1 text-xs">
-              <span className="break-all text-slate-600 font-medium">{me.name} <span className="rounded bg-sky-100 text-sky-800 px-1.5 py-0.2 font-bold ml-1">{me.role}</span></span>
+              <span className="break-all text-slate-600 font-medium">{me.name} <span className="rounded bg-sky-100 text-sky-800 px-1.5 py-0.2 font-bold ml-1">{me.role === "CALLER" ? "CRM AGENT" : me.role}</span></span>
               <button type="button" className="py-1 text-sky-700 font-semibold underline hover:text-sky-900" onClick={signOut} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button>
             </div>
             {actionError && <p role="alert" className="px-2 text-xs text-red-600">{actionError}</p>}

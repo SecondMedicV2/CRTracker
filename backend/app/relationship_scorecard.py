@@ -75,12 +75,12 @@ def compute_relationship_scorecard(db: Session, from_date: date | None = None, t
     # 5. Pharmacy: active refill schedules that are not overdue
     refills = [r for r in db.scalars(select(RefillSchedule).where(RefillSchedule.status == "ACTIVE")) if r.patient_id in pids]
     on_time = sum(1 for r in refills if r.next_refill_on >= today_ist())
-    # 6. Doctors: patients followed up 2+ times by the same doctor
+    # 6. CRM agents: patients followed up 2+ times by the same agent
     pairs = {}
-    for doc, pid in db.execute(select(Followup.assigned_doctor_id, Followup.patient_id).where(Followup.assigned_doctor_id.is_not(None))):
+    for agent, pid in db.execute(select(Followup.assigned_agent_id, Followup.patient_id).where(Followup.assigned_agent_id.is_not(None))):
         if pid in pids:
-            pairs[(doc, pid)] = pairs.get((doc, pid), 0) + 1
-    doc_patients = {pid for _, pid in pairs}
+            pairs[(agent, pid)] = pairs.get((agent, pid), 0) + 1
+    agent_patients = {pid for _, pid in pairs}
     longitudinal = {pid for (_, pid), n in pairs.items() if n >= 2}
     # 7. AMI
     ami = ami_coordination(db, start_d, end_d)
@@ -124,10 +124,10 @@ def compute_relationship_scorecard(db: Session, from_date: date | None = None, t
         _dim("Pharmacy", "Medicine purchase", "Prescription management and refill continuity",
              _na("One-off medicine orders (no pharmacy order data)"),
              {"label": "Active refills not overdue %", "value": show_pct(pct(on_time, len(refills))), "numerator": on_time, "denominator": len(refills)}),
-        _dim("Doctors", "Individual consultation", "Longitudinal clinical relationship",
-             {"label": "Patients seen once by their doctor %", "value": show_pct(pct(len(doc_patients) - len(longitudinal), len(doc_patients)))},
-             {"label": "Seen ≥ 2 times by the same doctor %", "value": show_pct(pct(len(longitudinal), len(doc_patients))),
-              "numerator": cnt(len(longitudinal)), "denominator": len(doc_patients)}),
+        _dim("CRM Agents", "Individual follow-up call", "Longitudinal care relationship",
+             {"label": "Patients followed up once by their agent %", "value": show_pct(pct(len(agent_patients) - len(longitudinal), len(agent_patients)))},
+             {"label": "Followed up ≥ 2 times by the same agent %", "value": show_pct(pct(len(longitudinal), len(agent_patients))),
+              "numerator": cnt(len(longitudinal)), "denominator": len(agent_patients)}),
         _dim("AMI", "Workflow automation", "Continuous care coordination",
              _na("Tasks automated (not tracked)"),
              {"label": "Journey steps done on time %", "value": show_pct(ami["steps_on_time_pct"]), "numerator": ami["steps_on_time"], "denominator": ami["steps_due"]}),

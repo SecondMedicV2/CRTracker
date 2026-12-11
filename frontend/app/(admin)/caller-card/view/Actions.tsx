@@ -10,35 +10,29 @@ const formatTime = (date: string) => new Date(date).toLocaleString("en-IN", { ti
 const callable = ["NOT_CALLED", "CALLED", "CONSENT_GIVEN", "NOT_REACHABLE", "CALL_LATER"];
 const outcomes = ["NOT_REACHABLE", "DECLINED", "WRONG_NUMBER"];
 const panel = "space-y-3 rounded-xl border border-slate-200 bg-white p-4";
-const primary = "rounded-lg bg-teal-800 px-3 py-2 font-semibold text-white";
-const secondary = "rounded-lg border border-slate-300 px-3 py-2 font-medium";
+const primary = "rounded-lg bg-teal-800 px-3 py-2 font-semibold text-white disabled:opacity-50";
+const secondary = "rounded-lg border border-slate-300 px-3 py-2 font-medium disabled:opacity-50";
 
 type Workflow = {
   stage: string;
   attempts: number;
   suppressed_reason: string;
   call_later_at: string | null;
+  accepted_at: string | null;
   consent: { given_at: string } | null;
-  appointment: { slot_start: string } | null;
 };
 
 type Comment = { id: number; by: string; at: string; text: string; urgent: boolean };
-type Doctor = { id: number; name: string; active: boolean };
-type DoctorContact = { doctor: string; dial: { number?: string } };
 
 export default function Actions({ fid }: { fid: string }) {
   const wf = useApi<Workflow>(`/followups/${fid}/workflow`);
   const comments = useApi<Comment[]>(`/followups/${fid}/comments`);
-  const doctors = useApi<Doctor[]>("/doctors");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [slot, setSlot] = useState("");
-  const [doctorId, setDoctorId] = useState("");
   const [later, setLater] = useState("");
   const [outcomeNote, setOutcomeNote] = useState("");
-  const [doctorNote, setDoctorNote] = useState("");
-  const [contact, setContact] = useState<DoctorContact | null>(null);
+  const [teamNote, setTeamNote] = useState("");
   const [callStatus, setCallStatus] = useState("");
   const w = wf.data;
   const closed = !!w && (!callable.includes(w.stage) || !!w.suppressed_reason);
@@ -62,17 +56,16 @@ export default function Actions({ fid }: { fid: string }) {
     void run(async () => {
       await api(`/followups/${fid}/calls`, { method: "POST", body: { outcome, notes: outcomeNote, ...details } });
       setOutcomeNote("");
-      setContact(null);
       wf.reload();
     }, `Call outcome saved. ${callStageLabel(outcome)}.`);
   }
 
-  function sendDoctorNote(escalation: boolean) {
+  function sendTeamNote(escalation: boolean) {
     void run(async () => {
-      await api(`/followups/${fid}/comments`, { method: "POST", body: { text: doctorNote, request_escalation: escalation } });
-      setDoctorNote("");
+      await api(`/followups/${fid}/comments`, { method: "POST", body: { text: teamNote, request_escalation: escalation } });
+      setTeamNote("");
       comments.reload();
-    }, escalation ? "Urgent escalation requested." : "Note sent to the doctor.");
+    }, escalation ? "Urgent escalation requested." : "Note saved.");
   }
 
   return (
@@ -86,10 +79,17 @@ export default function Actions({ fid }: { fid: string }) {
       {w && !wf.error && (
         <>
           <div className={panel}>
-            <p><strong>{callStageLabel(w.stage)}</strong> <span className="text-slate-600">· {w.attempts} {w.attempts === 1 ? "attempt" : "attempts"}</span></p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p><strong>{callStageLabel(w.stage)}</strong> <span className="text-slate-600">· {w.attempts} {w.attempts === 1 ? "attempt" : "attempts"}</span></p>
+              {!w.accepted_at && !closed && (
+                <button type="button" className="text-xs font-semibold text-sky-700 underline" disabled={pending} onClick={() => run(async () => {
+                  await api(`/followups/${fid}/accept`, { method: "POST" });
+                  wf.reload();
+                }, "Case accepted.")}>Accept case</button>
+              )}
+            </div>
             {w.suppressed_reason && <p className="text-red-800">{w.suppressed_reason}</p>}
             {w.stage === "CALL_LATER" && w.call_later_at && <p>Callback scheduled for {formatTime(w.call_later_at)} IST</p>}
-            {w.appointment && <p>Doctor call booked for {formatTime(w.appointment.slot_start)} IST</p>}
             {closed && <p className="text-slate-600">Calling actions are closed for this follow-up.</p>}
           </div>
 
@@ -126,10 +126,10 @@ export default function Actions({ fid }: { fid: string }) {
               </section>
 
               <section className={panel}>
-                <h3 className="font-semibold">Doctor handoff</h3>
+                <h3 className="font-semibold">Consent &amp; completion</h3>
                 {w.consent ? <p className="text-teal-800">Consent recorded {formatTime(w.consent.given_at)} IST</p> : (
                   <div className="space-y-2">
-                    <p>Confirm the customer agrees to the doctor call and to sharing their report.</p>
+                    <p>Confirm the customer agrees to coordinate their follow-up and test/care-plan booking.</p>
                     <button type="button" className={primary} disabled={pending} onClick={() => run(async () => {
                       await api(`/followups/${fid}/consent`, { method: "POST" });
                       wf.reload();
@@ -137,27 +137,9 @@ export default function Actions({ fid }: { fid: string }) {
                   </div>
                 )}
                 <div className="space-y-2 border-t border-slate-200 pt-3">
-                  <h4 className="font-medium">Connect now</h4>
-                  <p className="text-slate-600">Request the doctor’s contact details and send a handoff alert.</p>
-                  <button type="button" className={secondary} disabled={pending} onClick={() => run(async () => {
-                    setContact(await api<DoctorContact>(`/followups/${fid}/connect-doctor`, { method: "POST" }));
-                  }, "Doctor handoff requested.")}>Request doctor handoff</button>
-                  {contact && <p className="rounded-lg bg-slate-100 p-2">{contact.doctor}{contact.dial.number ? ` · Dial ${contact.dial.number} to connect.` : " · No dial number is available."}</p>}
-                </div>
-                <div className="space-y-2 border-t border-slate-200 pt-3">
-                  <h4 className="font-medium">Schedule a doctor call</h4>
-                  <label className="block">Appointment date and time (IST)
-                    <input type="datetime-local" className="mt-1 block rounded border p-2" value={slot} onChange={(e) => setSlot(e.target.value)} />
-                  </label>
-                  <label className="block">Doctor
-                    <select className="mt-1 block rounded border p-2" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
-                      <option value="">Assigned doctor</option>{doctors.data?.filter((d) => d.active).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    </select>
-                  </label>
-                  {doctors.error && <RequestState loading={false} error={doctors.error} retry={doctors.reload} />}
-                  <button type="button" className={primary} disabled={pending || !slot || !w.consent}
-                    onClick={() => logOutcome("BOOKED", { slot_start: slot, ...(doctorId && { doctor_id: Number(doctorId) }) })}>Book doctor call</button>
-                  {!w.consent && <p className="text-slate-600">Record consent before booking.</p>}
+                  <button type="button" className={primary} disabled={pending || !w.consent}
+                    onClick={() => logOutcome("COMPLETED")}>Mark follow-up completed</button>
+                  {!w.consent && <p className="text-slate-600">Record consent before completing this follow-up.</p>}
                 </div>
               </section>
 
@@ -183,17 +165,17 @@ export default function Actions({ fid }: { fid: string }) {
       )}
 
       <section className={panel}>
-        <h3 className="font-semibold">Notes for the doctor</h3>
+        <h3 className="font-semibold">Notes &amp; escalation</h3>
         <RequestState loading={!comments.data} error={comments.error} retry={comments.reload} />
         <ul className="space-y-2">{comments.data?.map((comment) => <li key={comment.id} className={comment.urgent ? "text-red-800" : ""}>
           <p className="text-xs font-semibold">{comment.by} · {formatTime(comment.at)} IST</p><p>{comment.text}</p>
         </li>)}</ul>
-        <label className="block">Questions or concerns to pass on
-          <textarea className="mt-1 block min-h-20 w-full rounded border p-2" maxLength={1000} disabled={pending} value={doctorNote} onChange={(e) => setDoctorNote(e.target.value)} />
+        <label className="block">Notes or escalation details
+          <textarea className="mt-1 block min-h-20 w-full rounded border p-2" maxLength={1000} disabled={pending} value={teamNote} onChange={(e) => setTeamNote(e.target.value)} />
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={secondary} disabled={pending || !doctorNote.trim()} onClick={() => sendDoctorNote(false)}>Send doctor note</button>
-          <button type="button" className="rounded-lg border border-red-300 px-3 py-2 font-medium text-red-800" disabled={pending || !doctorNote.trim()} onClick={() => sendDoctorNote(true)}>Request urgent escalation</button>
+          <button type="button" className={secondary} disabled={pending || !teamNote.trim()} onClick={() => sendTeamNote(false)}>Add note</button>
+          <button type="button" className="rounded-lg border border-red-300 px-3 py-2 font-medium text-red-800" disabled={pending || !teamNote.trim()} onClick={() => sendTeamNote(true)}>Request urgent escalation</button>
         </div>
       </section>
     </section>

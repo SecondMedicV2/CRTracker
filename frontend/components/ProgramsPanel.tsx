@@ -198,7 +198,7 @@ export default function ProgramsPanel({
       </section>
 
       <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4 shadow-sm">
-        <h2 className="text-lg font-semibold text-slate-900">Consider (doctor assessment)</h2>
+        <h2 className="text-lg font-semibold text-slate-900">Consider (admin assessment)</h2>
         {!considerItems.length ? (
           <p className="text-xs text-slate-600">No consider items triggered for this patient.</p>
         ) : (

@@ -657,9 +657,8 @@ def evaluate(db: Session, patient_id: int, report_id: int | None = None, commit:
             rec.status = "EXPIRED"
 
     if new_consider and notify_consider:
-        doc_id = fu.assigned_doctor_id if fu else None
         link = f"/followups/view?id={fu.id}" if fu else f"/patients/view?id={root}"
-        assign.notify(db, assign.doctor_users(db, doc_id), "New consider item", link)
+        assign.notify(db, assign.admin_users(db), "New consider item", link)
 
     if commit:
         db.commit()

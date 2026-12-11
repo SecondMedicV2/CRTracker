@@ -1,8 +1,9 @@
 """Report-to-outcome loop: safety triage, the plan-sale gate, and the outcome metrics.
 
 From the Smart Diagnostics brief:
-- RED (critical value) -> a doctor calls within 60 minutes, and no plan is sold until a doctor clears the patient.
-- AMBER (abnormal) -> a doctor reviews within 24 hours and the matching condition plan is offered.
+The brief asks for a doctor; the app has no doctor role, so an admin does the review and the clearing.
+- RED (critical value) -> reviewed within 60 minutes, and no plan is sold until an admin clears the patient.
+- AMBER (abnormal) -> reviewed within 24 hours and the matching condition plan is offered.
 - GREEN (normal) -> a preventive plan, with no extra tests pushed.
 - North Star: verified health deltas = members with at least one biomarker improved at a clinically timed retest.
 """
@@ -25,7 +26,7 @@ PLAN_ACTIVE_HOURS = 48
 
 
 class PlanSaleBlocked(Exception):
-    """Raised when a plan would be sold to a patient whose critical result no doctor has cleared."""
+    """Raised when a plan would be sold to a patient whose critical result has not been cleared."""
 
 
 def triage_colour(fu: Followup) -> str:
@@ -48,13 +49,13 @@ def uncleared_red_followups(db: Session, patient_id: int) -> list[Followup]:
 
 def assert_plan_sale_allowed(db: Session, patient_id: int) -> None:
     if uncleared_red_followups(db, patient_id):
-        raise PlanSaleBlocked("A doctor must clear this patient's critical result before any plan is sold.")
+        raise PlanSaleBlocked("An admin must clear this patient's critical result before any plan is sold.")
 
 
-def clear_followup(db: Session, fu: Followup, doctor_user_id: int) -> Followup:
+def clear_followup(db: Session, fu: Followup, user_id: int) -> Followup:
     if fu.doctor_cleared_at is None:
         fu.doctor_cleared_at = datetime.now(timezone.utc)
-        fu.doctor_cleared_by = doctor_user_id
+        fu.doctor_cleared_by = user_id
         db.commit()
     return fu
 
@@ -65,8 +66,8 @@ def triage_out(fu: Followup) -> dict:
             "cleared": fu.doctor_cleared_at is not None,
             "cleared_at": fu.doctor_cleared_at,
             "plan_sale_blocked": colour == RED and fu.doctor_cleared_at is None,
-            "rule": {RED: f"Doctor call within {RED_CALL_MINUTES} minutes; no plan is sold until a doctor clears it.",
-                     AMBER: f"Doctor review within {AMBER_REVIEW_HOURS} hours and the matching condition plan.",
+            "rule": {RED: f"Review within {RED_CALL_MINUTES} minutes; no plan is sold until an admin clears it.",
+                     AMBER: f"Review within {AMBER_REVIEW_HOURS} hours and the matching condition plan.",
                      GREEN: "Preventive plan; no extra tests pushed."}[colour]}
 
 
@@ -92,12 +93,11 @@ def _range(frm: date, to: date) -> tuple[datetime, datetime]:
     return start, end
 
 
-def _first_doctor_action(db: Session, fu: Followup) -> datetime | None:
+def _first_review(db: Session, fu: Followup) -> datetime | None:
     times = [fu.doctor_cleared_at]
-    times.append(db.scalar(select(func.min(CallLog.started_at)).where(CallLog.followup_id == fu.id, CallLog.role == "DOCTOR")))
+    times.append(db.scalar(select(func.min(CallLog.started_at)).where(CallLog.followup_id == fu.id, CallLog.role == "ADMIN")))
     times.append(db.scalar(select(func.min(ProgramRecommendation.decided_at)).where(ProgramRecommendation.followup_id == fu.id,
                                                                                     ProgramRecommendation.decided_at.is_not(None))))
-    times.append(db.scalar(select(func.min(CallCard.doctor_approved_at)).where(CallCard.followup_id == fu.id)))
     times = [_aware(t) for t in times if t is not None]
     return min(times) if times else None
 
@@ -138,7 +138,7 @@ def outcome_metrics(db: Session, frm: date | None = None, to: date | None = None
     amber = [0, 0]
     for fu in fus:
         colour = triage_colour(fu)
-        first = _first_doctor_action(db, fu)
+        first = _first_review(db, fu)
         if colour == RED:
             red[1] += 1
             red[0] += _within(fu.created_at, first, timedelta(minutes=RED_CALL_MINUTES))
@@ -166,12 +166,12 @@ def outcome_metrics(db: Session, frm: date | None = None, to: date | None = None
     mem_rev = db.scalar(select(func.coalesce(func.sum(Payment.amount_inr), 0)).where(
         Payment.membership_id.is_not(None), Payment.status == "PAID", Payment.created_at >= start, Payment.created_at < end)) or 0
 
-    # how often doctors change AMI's drafts: follow-ups with an approved card where a later version was a doctor edit
-    approved_fids = list(db.scalars(select(CallCard.followup_id).where(
-        CallCard.doctor_approved_at.is_not(None), CallCard.created_at >= start, CallCard.created_at < end).distinct()))
+    # how often staff change AMI's drafts: follow-ups with a card where any version was edited by hand
+    card_fids = list(db.scalars(select(CallCard.followup_id).where(
+        CallCard.created_at >= start, CallCard.created_at < end).distinct()))
     edited = 0
-    for fid in approved_fids:
-        if db.scalar(select(func.count(CallCard.id)).where(CallCard.followup_id == fid, CallCard.version > 1)):
+    for fid in card_fids:
+        if db.scalar(select(func.count(CallCard.id)).where(CallCard.followup_id == fid, CallCard.edited_by.is_not(None))):
             edited += 1
 
     from .retest_model import compute_kpis
@@ -179,16 +179,16 @@ def outcome_metrics(db: Session, frm: date | None = None, to: date | None = None
     completion = kpis.get("completion_rate", {})
 
     metrics = [
-        {"key": "plan_signed_24h", "name": "Doctor-signed plan within 24 hours", **_rate(*signed), "unit": "%"},
+        {"key": "plan_signed_24h", "name": "Accepted plan within 24 hours", **_rate(*signed), "unit": "%"},
         {"key": "plan_active_48h", "name": "Active plan within 48 hours", **_rate(*active), "unit": "%"},
-        {"key": "red_doctor_call_60m", "name": f"Doctor call on every RED result within {RED_CALL_MINUTES} minutes", **_rate(*red), "unit": "%"},
-        {"key": "amber_review_24h", "name": f"Doctor review of AMBER results within {AMBER_REVIEW_HOURS} hours", **_rate(*amber), "unit": "%"},
+        {"key": "red_doctor_call_60m", "name": f"Review of every RED result within {RED_CALL_MINUTES} minutes", **_rate(*red), "unit": "%"},
+        {"key": "amber_review_24h", "name": f"Review of AMBER results within {AMBER_REVIEW_HOURS} hours", **_rate(*amber), "unit": "%"},
         {"key": "retest_completion", "name": "Retest completion in the clinical window",
          "numerator": completion.get("numerator"), "denominator": completion.get("denominator"), "value": completion.get("value"), "unit": "%"},
         {"key": "renewal_rate", "name": "Care-plan renewal", **_rate(renew_num, len(ended_enr)), "unit": "%"},
         {"key": "revenue_per_report", "name": "Revenue per report", "numerator": int(tp_rev + mem_rev), "denominator": reports_n,
          "value": round((tp_rev + mem_rev) / reports_n) if reports_n else None, "unit": "INR"},
-        {"key": "doctor_edit_rate", "name": "Doctor edits to AMI drafts", **_rate(edited, len(approved_fids)), "unit": "%"},
+        {"key": "doctor_edit_rate", "name": "Staff edits to AMI drafts", **_rate(edited, len(card_fids)), "unit": "%"},
     ]
     colours = {RED: 0, AMBER: 0, GREEN: 0}
     for fu in fus:

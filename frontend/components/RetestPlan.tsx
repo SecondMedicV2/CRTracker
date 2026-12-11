@@ -31,12 +31,12 @@ const fmtDate = (d?: string | null) =>
 
 const statusBadge = (status: string) => {
   switch (status) {
-    case "DOCTOR_TO_SET":
-      return { label: "Doctor to set retest date", cls: "bg-amber-100 text-amber-900 border-amber-300" };
+    case "SCHEDULE_PENDING":
+      return { label: "Retest date to be scheduled", cls: "bg-amber-100 text-amber-900 border-amber-300" };
     case "OVERRIDDEN":
-      return { label: "Overridden by doctor", cls: "bg-purple-100 text-purple-900 border-purple-300" };
-    case "DOCTOR_SET":
-      return { label: "Date set by doctor", cls: "bg-teal-100 text-teal-900 border-teal-300" };
+      return { label: "Overridden", cls: "bg-purple-100 text-purple-900 border-purple-300" };
+    case "MANUAL_SET":
+      return { label: "Date set", cls: "bg-teal-100 text-teal-900 border-teal-300" };
     case "FALLBACK":
       return { label: "Fallback interval", cls: "bg-slate-100 text-slate-800 border-slate-300" };
     default:
@@ -48,7 +48,7 @@ function WindowBar({ start, end, status }: { start?: string | null; end?: string
   if (!start) {
     return (
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900">
-        {status === "DOCTOR_TO_SET" ? "Doctor to set retest date" : "Not scheduled"}
+        {status === "SCHEDULE_PENDING" ? "Retest date to be scheduled" : "Not scheduled"}
       </div>
     );
   }
@@ -456,7 +456,7 @@ export default function RetestPlan({ followup, role, onUpdated }: { followup: an
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              {!modelPlan.approved && role === "DOCTOR" && (
+              {!modelPlan.approved && role === "ADMIN" && (
                 <button
                   type="button"
                   disabled={saving}
@@ -527,7 +527,7 @@ export default function RetestPlan({ followup, role, onUpdated }: { followup: an
               </div>
             </form>
 
-            {role === "DOCTOR" && (
+            {role === "ADMIN" && (
               <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
                 <div className="font-semibold text-slate-900">Integrated Care Bundle (AMI)</div>
                 <p className="text-slate-600">Links Diagnostics + Physician Consult + Pharmacy (when on active medicines) + Nutrition.</p>

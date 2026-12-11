@@ -152,11 +152,11 @@ def test_rerun_replaces_report_instead_of_duplicating(admin):
         assert len(db.scalars(select(ReportParameter)).all()) == 3
 
 
-def test_callers_cannot_see_results_and_views_are_audited(admin, caller, doctor):
+def test_callers_cannot_see_results_and_views_are_audited(admin, caller):
     import_and_run(admin, "OK3")
     rid = admin.get(f"{API}/reports").json()[0]["id"]
     assert caller.get(f"{API}/reports").status_code == 403
     assert caller.get(f"{API}/reports/{rid}").status_code == 403
-    assert doctor.get(f"{API}/reports/{rid}").status_code == 200
+    assert admin.get(f"{API}/reports/{rid}").status_code == 200
     actions = [(a["action"], a["entity"], a["entity_id"]) for a in admin.get(f"{API}/audit").json()]
     assert ("view", "report", str(rid)) in actions

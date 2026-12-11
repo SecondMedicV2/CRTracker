@@ -68,7 +68,7 @@ export default function ExtendedCareTabs({
   const [visitForm, setVisitForm] = useState({ purpose_code: "VITALS_CHECK", scheduled_on: "", staff_name: "" });
   const [famForm, setFamForm] = useState({ related_patient_id: "", relationship: "spouse" });
 
-  if (role !== "DOCTOR" && role !== "ADMIN") return null;
+  if (role !== "ADMIN") return null;
 
   const medCat: any[] = medRule.data?.data || medRule.data || [];
   const specialties: string[] = Object.keys(specRule.data?.data || specRule.data || { Cardiology: "" });

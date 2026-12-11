@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import status
 from ..analysis import NORMAL_LABELS, load_rules
 from ..db import get_db
-from ..models import (Appointment, CallLog, Consent, CriticalRule, Doctor, Followup, IdentityReview, Order, Patient, PatientBucket,
+from ..models import (CallLog, Consent, CriticalRule, CrmAgent, Followup, IdentityReview, Order, Patient, PatientBucket,
                       ProgramRecommendation, Report, ReportInsight, ReportParameter, RetestRecommendation, User)
 from ..security import audit, current_user, require
 from .. import ai_insights, biomarkers, compare as compare_svc, journeys, relationship as rel, units
@@ -20,7 +20,7 @@ from .followups import DONE, conditions, list_followups
 from .patients import mobile_out
 
 router = APIRouter(tags=["insights"])
-staff = require("ADMIN", "DOCTOR")
+staff = require("ADMIN")
 admin = require("ADMIN")
 RANGES = {"1y": 365, "5y": 365 * 5, "all": None}
 
@@ -127,9 +127,9 @@ def dashboard(frm: date | None = Query(None, alias="from"), to: date | None = No
     by_status = dict(db.execute(select(Order.status, func.count()).where(in_range(Order.created_at)).group_by(Order.status)).all())
     classes = dict(db.execute(select(Report.classification, func.count()).join(Order, Order.id == Report.order_id)
                               .where(in_range(Order.created_at), Report.classification != "").group_by(Report.classification)).all())
-    calls = dict(db.execute(select(CallLog.outcome, func.count()).where(in_range(CallLog.started_at), CallLog.outcome != "DOCTOR_DONE")
+    calls = dict(db.execute(select(CallLog.outcome, func.count()).where(in_range(CallLog.started_at))
                             .group_by(CallLog.outcome)).all())
-    attempted = select(CallLog.followup_id).where(in_range(CallLog.started_at), CallLog.outcome != "DOCTOR_DONE").distinct()
+    attempted = select(CallLog.followup_id).where(in_range(CallLog.started_at)).distinct()
     n_attempted = n(select(func.count()).select_from(attempted.subquery()))
     n_consented = n(select(func.count(distinct(Consent.followup_id))).where(Consent.followup_id.in_(attempted)))
 
@@ -141,22 +141,21 @@ def dashboard(frm: date | None = Query(None, alias="from"), to: date | None = No
 
     proto_filter = or_(RetestRecommendation.source != "PROTOCOL", RetestRecommendation.ordered.is_(True))
     funnel = [("Follow-ups created", n(select(func.count()).select_from(Followup).where(cohort))),
-              ("Called", step(CallLog, CallLog.outcome != "DOCTOR_DONE")), ("Consent given", step(Consent)),
-              ("Booked", step(CallLog, CallLog.outcome == "BOOKED")), ("Doctor call done", step(CallLog, CallLog.outcome == "DOCTOR_DONE")),
+              ("Called", step(CallLog)), ("Consent given", step(Consent)),
+              ("Completed", step(CallLog, CallLog.outcome == "COMPLETED")),
               ("Retest recommended", step(RetestRecommendation, proto_filter)),
               ("Retest ordered", step(RetestRecommendation, RetestRecommendation.ordered))]
 
-    doctors = []
+    crm_agents = []
     live = and_(Followup.suppressed_reason == "", Followup.stage.notin_(DONE))
-    for d in db.scalars(select(Doctor).where(Doctor.active).order_by(Doctor.priority_order, Doctor.id)):
-        mine = Followup.assigned_doctor_id == d.id
-        doctors.append({
-            "id": d.id, "name": d.name, "in_pilot": d.in_pilot,
+    for a in db.scalars(select(CrmAgent).where(CrmAgent.active).order_by(CrmAgent.priority_order, CrmAgent.id)):
+        mine = Followup.assigned_agent_id == a.id
+        crm_agents.append({
+            "id": a.id, "name": a.name, "in_pilot": a.in_pilot,
             "open_cases": n(select(func.count()).select_from(Followup).where(mine, live)),
             "escalations": n(select(func.count()).select_from(Followup).where(mine, live, Followup.priority == "ESCALATION")),
             "not_accepted": n(select(func.count()).select_from(Followup).where(mine, live, Followup.accepted_at.is_(None))),
-            "upcoming_bookings": n(select(func.count()).select_from(Appointment).where(Appointment.doctor_id == d.id, Appointment.status == "BOOKED", Appointment.slot_start >= now)),
-            "calls_done": n(select(func.count()).select_from(CallLog).where(CallLog.user_id == d.user_id, CallLog.outcome == "DOCTOR_DONE", in_range(CallLog.started_at))) if d.user_id else 0})
+            "calls_done": n(select(func.count()).select_from(CallLog).where(CallLog.user_id == a.user_id, CallLog.outcome == "COMPLETED", in_range(CallLog.started_at))) if a.user_id else 0})
 
     urgent_24h = n(select(func.count()).select_from(Followup).where(Followup.suppressed_reason == "", Followup.stage.notin_(DONE), Followup.protocol_tier == "URGENT"))
     return {
@@ -172,13 +171,13 @@ def dashboard(frm: date | None = Query(None, alias="from"), to: date | None = No
                           "overdue": n(select(func.count()).select_from(Followup).where(conditions("overdue"))),
                           "parked": n(select(func.count()).select_from(Followup).where(conditions("low_potential"))),
                           "urgent_24h": urgent_24h},
-        "calls": {"made": sum(calls.values()), "by_outcome": calls, "bookings": calls.get("BOOKED", 0),
+        "calls": {"made": sum(calls.values()), "by_outcome": calls, "bookings": calls.get("COMPLETED", 0),
                   "consent_rate_pct": round(100 * n_consented / n_attempted) if n_attempted else None,
-                  "doctor_calls_done": n(select(func.count()).select_from(CallLog).where(in_range(CallLog.started_at), CallLog.outcome == "DOCTOR_DONE"))},
+                  "agent_calls_completed": n(select(func.count()).select_from(CallLog).where(in_range(CallLog.started_at), CallLog.outcome == "COMPLETED"))},
         "retests": {"recommended": n(select(func.count()).select_from(RetestRecommendation).where(in_range(RetestRecommendation.created_at), proto_filter)),
                     "ordered": n(select(func.count()).select_from(RetestRecommendation).where(in_range(RetestRecommendation.created_at), RetestRecommendation.ordered))},
         "funnel": [{"step": s, "count": c} for s, c in funnel],
-        "doctors": doctors,
+        "crm_agents": crm_agents,
         "needs_attention": {"failed_fetch": n(select(func.count()).select_from(Order).where(Order.status == status.FAILED_FETCH)),
                             "failed_extract": n(select(func.count()).select_from(Order).where(Order.status == status.FAILED_EXTRACT)),
                             "needs_review": n(select(func.count()).select_from(Order).where(Order.status == status.NEEDS_REVIEW)),
@@ -256,7 +255,7 @@ def _csv(name: str, header: list[str], rows: list[list]) -> Response:
 @router.get("/exports/followups.csv")
 def export_followups(request: Request, view: str = "queue", bucket: str | None = None, priority: str | None = None,
                      tier: str | None = None, db: Session = Depends(get_db), me: User = Depends(staff)):
-    rows = list_followups(view=view, bucket=bucket, priority=priority, tier=tier, doctor_id=None, language=None, stage=None,
+    rows = list_followups(view=view, bucket=bucket, priority=priority, tier=tier, agent_id=None, language=None, stage=None,
                           due_from=None, due_to=None, limit=2000, db=db, me=me)
     audit(db, request, me.id, "export", "followups", f"{view}:{len(rows)}")
     return _csv(f"followups-{view}.csv", ["Follow-up", "Patient", "Mobile", "Due", "Report age (days)", "Priority", "Stage", "Buckets", "Potential", "Score"],
@@ -295,7 +294,7 @@ def get_report_insight(rid: int, request: Request, db: Session = Depends(get_db)
     insight = db.scalar(select(ReportInsight).where(ReportInsight.report_id == rid))
     if me.role == "CALLER":
         if not insight or insight.status != "APPROVED":
-            raise HTTPException(403, "Report insights are only visible to callers once approved by a doctor")
+            raise HTTPException(403, "Report insights are only visible to CRM agents once approved by an admin")
         safe_content = {
             "overview": insight.content.get("overview", ""),
             "caller_questions": insight.content.get("suggestions", {}).get("caller_questions", []),

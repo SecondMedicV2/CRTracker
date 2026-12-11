@@ -293,7 +293,7 @@ export function syncJourneyEventsInStore(store, { patientId = null, followupId =
       updated += 1;
     }
     const recsGenerated = Boolean(progs.length || rec || (fu.finding_codes || []).length);
-    const consultDone = ["DOCTOR_DONE", "RETEST_RECOMMENDED", "RETEST_ORDERED"].includes(fu.stage) || calls.some((c) => c.outcome === "DOCTOR_DONE");
+    const consultDone = ["COMPLETED", "RETEST_RECOMMENDED", "RETEST_ORDERED"].includes(fu.stage) || calls.some((c) => c.outcome === "COMPLETED");
     if (recsGenerated && consultDone) {
       _doneStep(steps.D1_RECOMMEND, "consultation_and_recommendations_done", today);
       updated += 1;
@@ -331,7 +331,7 @@ export function syncJourneyEventsInStore(store, { patientId = null, followupId =
         || fu.reminder_sent_at
         || calls.some(
           (c) =>
-            c.outcome !== "DOCTOR_DONE"
+            c.outcome !== "COMPLETED"
             && !(c.notes || "").startsWith("step:D30")
             && !(c.notes || "").startsWith("step:D60")
             && toIstDateStr(c.started_at || c.at) >= steps.D75_RETEST_NOTICE.due_on
@@ -368,7 +368,7 @@ export function syncJourneyEventsInStore(store, { patientId = null, followupId =
       const compOn = steps.D91_COMPARE.completed_on || today;
       const updatedPlan = Boolean(
         (fu.next_followup_on && fu.next_followup_on > compOn)
-        || calls.some((c) => c.outcome === "DOCTOR_DONE" && toIstDateStr(c.started_at || c.at) >= compOn)
+        || calls.some((c) => c.outcome === "COMPLETED" && toIstDateStr(c.started_at || c.at) >= compOn)
       );
       if (updatedPlan) {
         _doneStep(steps.D92_UPDATE_PLAN, "care_plan_updated", today);

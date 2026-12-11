@@ -21,7 +21,7 @@ export default function OutcomesPage() {
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Report-to-outcome loop</h1>
-        <p className="mt-1 text-sm text-slate-500">AMI drafts, the doctor decides, the network delivers, and the Day 90 retest proves it.</p>
+        <p className="mt-1 text-sm text-slate-500">AMI drafts, our team decides, the network delivers, and the Day 90 retest proves it.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
@@ -68,14 +68,14 @@ export default function OutcomesPage() {
                   <div className="text-xs font-bold">{c}</div>
                   <div className="mt-1 text-2xl font-bold">{data.triage[c]}</div>
                   <div className="mt-1 text-xs">
-                    {c === "RED" ? "Doctor call within 60 minutes; no plan sold until cleared." : c === "AMBER" ? "Doctor review within 24 hours." : "Preventive plan; no extra tests pushed."}
+                    {c === "RED" ? "Review within 60 minutes; no plan sold until cleared." : c === "AMBER" ? "Review within 24 hours." : "Preventive plan; no extra tests pushed."}
                   </div>
                 </div>
               ))}
             </div>
             {data.uncleared_red > 0 && (
               <p role="alert" className="mt-3 rounded-lg bg-red-100 p-3 text-sm font-semibold text-red-900">
-                {data.uncleared_red} RED result{data.uncleared_red === 1 ? " is" : "s are"} still waiting for a doctor to clear.
+                {data.uncleared_red} RED result{data.uncleared_red === 1 ? " is" : "s are"} still waiting to be cleared.
               </p>
             )}
           </section>

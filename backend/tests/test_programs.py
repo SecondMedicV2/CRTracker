@@ -8,7 +8,7 @@ from app.models import (AuditLog, CareTouchpoint, HealthProfile, ImportBatch, No
                         PatientBucket, ProgramRecommendation, Report, ReportParameter)
 from app.timeutil import today_ist
 from tests.test_followups import A1C_SEV, HB_OK, fu_of, make
-from tests.test_workflow import doctor as make_doctor
+from tests.test_workflow import crm_agent as make_agent
 
 API = "/api/v1"
 _seq = [0]
@@ -42,39 +42,39 @@ def make_patient_report(params, *, age=35, gender="M", name="Test Patient", mobi
         return o.patient_id, rep.id
 
 
-def codes_for(doctor, pid):
-    r = doctor.get(f"{API}/patients/{pid}/programs")
+def codes_for(admin, pid):
+    r = admin.get(f"{API}/patients/{pid}/programs")
     assert r.status_code == 200
     return {x["program_code"]: x for x in r.json() if x["status"] != "EXPIRED"}
 
 
-def set_profile(doctor, pid, data):
-    r = doctor.put(f"{API}/patients/{pid}/health-profile", json=data)
+def set_profile(admin, pid, data):
+    r = admin.put(f"{API}/patients/{pid}/health-profile", json=data)
     assert r.status_code == 200
     return r.json()
 
 
-def test_page2_wellness_programmes_positive_negative_and_missing_data(doctor):
+def test_page2_wellness_programmes_positive_negative_and_missing_data(admin):
     # Negative baseline: young patient, normal labs, recent screening, normal BMI, active lifestyle, no symptoms
     p_neg, _ = make_patient_report([("HEMOGLOBIN", 14.0, "NORMAL")], age=25, gender="M")
     # Missing profile data produces missing_data on BMI/activity without crashing
-    m_initial = codes_for(doctor, p_neg)
+    m_initial = codes_for(admin, p_neg)
     assert "VITAMIN_PLAN" not in m_initial and "STRESS_PLAN" not in m_initial
 
     recent = today_ist().isoformat()
-    set_profile(doctor, p_neg, {
+    set_profile(admin, p_neg, {
         "vitals": {"height_cm": 175, "weight_kg": 64},  # BMI 20.9
         "lifestyle": {"activity_level": "ACTIVE"},
         "functional_status": "INDEPENDENT",
         "screening_history": [{"screen_code": "ANNUAL", "done_on": recent}],
     })
-    assert codes_for(doctor, p_neg) == {}
+    assert codes_for(admin, p_neg) == {}
 
     # Positive cases for 1..8
     p_pos, _ = make_patient_report([
         ("VITAMIN_D", 14.0, "LOW"), ("HBA1C", 7.1, "HIGH"), ("LDL", 170.0, "HIGH")
     ], age=62, gender="F")
-    prof = set_profile(doctor, p_pos, {
+    prof = set_profile(admin, p_pos, {
         "vitals": {"height_cm": 160, "weight_kg": 78},  # BMI 30.5 computed server-side
         "lifestyle": {"activity_level": "SEDENTARY"},
         "physical_limitations": ["JOINT_PROBLEM"],
@@ -83,22 +83,22 @@ def test_page2_wellness_programmes_positive_negative_and_missing_data(doctor):
         "symptoms": ["POOR_SLEEP", "HIGH_STRESS"],
     })
     assert prof["vitals"]["bmi"] == 30.5
-    got = codes_for(doctor, p_pos)
+    got = codes_for(admin, p_pos)
     for code in ("VITAMIN_PLAN", "DIET_PLAN", "PREVENTIVE_PLAN", "WEIGHT_PLAN",
                  "FITNESS_PLAN", "SLEEP_PLAN", "STRESS_PLAN", "HEALTHY_AGING_PLAN"):
         assert code in got, f"Expected {code} to trigger"
     assert "doctor clearance needed" in got["FITNESS_PLAN"]["notes"]
 
 
-def test_page3_disease_management_and_kidney_once(doctor):
+def test_page3_disease_management_and_kidney_once(admin):
     with dbmod.SessionLocal() as db:
         progs = load_rules(db)["care_programs"]
         assert sum(1 for p in progs if p["code"] == "KIDNEY_HEALTH") == 1
 
     # Negative baseline
     p_neg, _ = make_patient_report([("HBA1C", 5.2, "NORMAL"), ("TSH", 2.0, "NORMAL"), ("UACR", 10.0, "NORMAL")], age=32, gender="M")
-    set_profile(doctor, p_neg, {"vitals": {"bp_readings": [{"systolic": 120, "diastolic": 78, "where": "CLINIC"}]}})
-    neg_codes = set(codes_for(doctor, p_neg))
+    set_profile(admin, p_neg, {"vitals": {"bp_readings": [{"systolic": 120, "diastolic": 78, "where": "CLINIC"}]}})
+    neg_codes = set(codes_for(admin, p_neg))
     for code in ("DIABETES_MGMT", "CARDIAC_RISK_MGMT", "HYPERTENSION_MGMT", "THYROID_MGMT",
                  "KIDNEY_HEALTH", "LIVER_HEALTH", "ANEMIA_MGMT", "BONE_HEALTH"):
         assert code not in neg_codes
@@ -108,13 +108,13 @@ def test_page3_disease_management_and_kidney_once(doctor):
         ("HBA1C", 7.4, "HIGH"), ("TRIGLYCERIDES", 220.0, "HIGH"), ("TSH", 8.5, "HIGH"),
         ("UACR", 45.0, "HIGH"), ("SGPT", 80.0, "HIGH"), ("HEMOGLOBIN", 10.5, "LOW"), ("VITAMIN_D", 15.0, "LOW"),
     ], age=46, gender="F")
-    set_profile(doctor, p_dis, {
+    set_profile(admin, p_dis, {
         "vitals": {"bp_readings": [
             {"systolic": 138, "diastolic": 88, "where": "HOME"},
             {"systolic": 136, "diastolic": 86, "where": "HOME"},
         ]},
     })
-    got = codes_for(doctor, p_dis)
+    got = codes_for(admin, p_dis)
     for code in ("DIABETES_MGMT", "CARDIAC_RISK_MGMT", "HYPERTENSION_MGMT", "THYROID_MGMT",
                  "KIDNEY_HEALTH", "LIVER_HEALTH", "ANEMIA_MGMT", "BONE_HEALTH"):
         assert code in got, f"Expected {code}"
@@ -126,7 +126,7 @@ def test_page3_disease_management_and_kidney_once(doctor):
         assert {"VIT_D_B12", "DIABETES", "LIPID", "THYROID", "KIDNEY", "LIVER", "ANAEMIA", "HYPERTENSION", "BONE"} <= buckets
 
 
-def test_page4_specialized_programs_guards_and_glp1(doctor):
+def test_page4_specialized_programs_guards_and_glp1(admin):
     with dbmod.SessionLocal() as db:
         glp1 = next(p for p in load_rules(db)["care_programs"] if p["code"] == "GLP1_WEIGHT_ASSESSMENT")
         txt = glp1["offering_text"].lower()
@@ -136,38 +136,38 @@ def test_page4_specialized_programs_guards_and_glp1(doctor):
 
     # Male patient 35y: never gets WOMENS_HEALTH, PCOS_MGMT, MENS_HEALTH (<40), or SENIOR_CARE (<60)
     p_m35, _ = make_patient_report([("HEMOGLOBIN", 10.0, "LOW"), ("TG", 220.0, "HIGH")], age=35, gender="M")
-    set_profile(doctor, p_m35, {
+    set_profile(admin, p_m35, {
         "symptoms": ["IRREGULAR_PERIODS", "FATIGUE"],
         "vitals": {"height_cm": 170, "weight_kg": 82},  # BMI 28.4 + TG HIGH -> GLP1_WEIGHT_ASSESSMENT
     })
-    m35 = codes_for(doctor, p_m35)
+    m35 = codes_for(admin, p_m35)
     assert "WOMENS_HEALTH" not in m35 and "PCOS_MGMT" not in m35 and "MENS_HEALTH" not in m35 and "SENIOR_CARE" not in m35
     assert "GLP1_WEIGHT_ASSESSMENT" in m35
 
     # Female 28y with irregular periods + LH:FSH >= 2.0 -> PCOS_MGMT + WOMENS_HEALTH (via HB LOW + symptom)
     p_f28, _ = make_patient_report([("HEMOGLOBIN", 10.5, "LOW"), ("LH", 14.0, "NORMAL"), ("FSH", 5.0, "NORMAL")], age=28, gender="F")
-    set_profile(doctor, p_f28, {
+    set_profile(admin, p_f28, {
         "reproductive": {"menstrual_pattern": "IRREGULAR", "planning_pregnancy": True},
         "symptoms": ["FATIGUE"],
     })
-    f28 = codes_for(doctor, p_f28)
+    f28 = codes_for(admin, p_f28)
     assert {"WOMENS_HEALTH", "PCOS_MGMT", "FERTILITY_PRECONCEPTION"} <= set(f28)
 
     # Male 45y + Senior 65y with medicine_count >= 5
     p_m65, _ = make_patient_report([("HBA1C", 7.5, "HIGH")], age=65, gender="M")
-    set_profile(doctor, p_m65, {"medicine_count": 6})
-    m65 = codes_for(doctor, p_m65)
+    set_profile(admin, p_m65, {"medicine_count": 6})
+    m65 = codes_for(admin, p_m65)
     assert {"MENS_HEALTH", "SENIOR_CARE"} <= set(m65)
     assert "WOMENS_HEALTH" not in m65 and "PCOS_MGMT" not in m65
 
 
-def test_decisions_idempotency_and_privacy_isolation(admin, doctor, caller):
-    make_doctor(admin, "Dr Prog")
+def test_decisions_idempotency_and_privacy_isolation(admin, caller):
+    make_agent(admin, "Agent Prog")
     p_id, _ = make_patient_report([("HBA1C", 7.4, "HIGH"), ("AMH", 0.4, "LOW")], age=32, gender="F", name="Sita Devi", mobile="9876543219")
-    set_profile(doctor, p_id, {"reproductive": {"planning_pregnancy": True}, "symptoms": ["HIGH_STRESS"]})
+    set_profile(admin, p_id, {"reproductive": {"planning_pregnancy": True}, "symptoms": ["HIGH_STRESS"]})
 
     # Caregiver phone requires consent
-    r_bad = doctor.put(f"{API}/patients/{p_id}/health-profile", json={"caregiver": {"name": "Ram", "phone": "9999988888", "phone_consent": False}})
+    r_bad = admin.put(f"{API}/patients/{p_id}/health-profile", json={"caregiver": {"name": "Ram", "phone": "9999988888", "phone_consent": False}})
     assert r_bad.status_code == 422
 
     # Caller privacy: 403 on health-profile & decisions; DOCTOR_CONSIDER absent from caller /programs & caller-card
@@ -189,7 +189,7 @@ def test_decisions_idempotency_and_privacy_isolation(admin, doctor, caller):
     assert "Doctor follow-up plan" in cc_json["program_followups"]
 
     # Notifications say only "New consider item"
-    notes = doctor.get(f"{API}/notifications").json()["items"]
+    notes = admin.get(f"{API}/notifications").json()["items"]
     assert any(n["text"] == "New consider item" for n in notes)
     assert not any("FERTILITY_PRECONCEPTION" in n["text"] or "STRESS_PLAN" in n["text"] or "Sita" in n["text"] for n in notes)
 
@@ -205,19 +205,19 @@ def test_decisions_idempotency_and_privacy_isolation(admin, doctor, caller):
                 [t["name"] for t in rules["test_catalogue"]],
             ) == []
 
-    # Doctor decisions: Not suitable requires reason_code on DOCTOR_CONSIDER; Accept creates care_touchpoint; idempotent re-eval keeps decision
-    doc_progs = codes_for(doctor, p_id)
-    fert = doc_progs["FERTILITY_PRECONCEPTION"]
-    stress = doc_progs["STRESS_PLAN"]
+    # Admin decisions: Not suitable requires reason_code on DOCTOR_CONSIDER; Accept creates care_touchpoint; idempotent re-eval keeps decision
+    adm_progs = codes_for(admin, p_id)
+    fert = adm_progs["FERTILITY_PRECONCEPTION"]
+    stress = adm_progs["STRESS_PLAN"]
     assert caller.post(f"{API}/program-recommendations/{fert['id']}/decision", json={"decision": "ACCEPTED"}).status_code == 403
-    assert doctor.post(f"{API}/program-recommendations/{stress['id']}/decision", json={"decision": "DECLINED"}).status_code == 422
-    assert doctor.post(f"{API}/program-recommendations/{stress['id']}/decision", json={"decision": "DECLINED", "reason_code": "PATIENT_DECLINED"}).status_code == 200
-    acc = doctor.post(f"{API}/program-recommendations/{fert['id']}/decision", json={"decision": "ACCEPTED"})
+    assert admin.post(f"{API}/program-recommendations/{stress['id']}/decision", json={"decision": "DECLINED"}).status_code == 422
+    assert admin.post(f"{API}/program-recommendations/{stress['id']}/decision", json={"decision": "DECLINED", "reason_code": "PATIENT_DECLINED"}).status_code == 200
+    acc = admin.post(f"{API}/program-recommendations/{fert['id']}/decision", json={"decision": "ACCEPTED"})
     assert acc.status_code == 200 and acc.json()["suggested_specialty"] == "Fertility specialist"
 
     # Re-evaluating profile does not overwrite ACCEPTED or DECLINED
-    set_profile(doctor, p_id, {"reproductive": {"planning_pregnancy": True}, "symptoms": ["HIGH_STRESS", "FATIGUE"]})
-    after = codes_for(doctor, p_id)
+    set_profile(admin, p_id, {"reproductive": {"planning_pregnancy": True}, "symptoms": ["HIGH_STRESS", "FATIGUE"]})
+    after = codes_for(admin, p_id)
     assert after["FERTILITY_PRECONCEPTION"]["status"] == "ACCEPTED"
     assert after["STRESS_PLAN"]["status"] == "DECLINED"
 

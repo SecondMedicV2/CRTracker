@@ -31,12 +31,12 @@ def test_ac10_card_has_all_three_parts_and_validates(admin):
     r = admin.post(f"{API}/followups/{fid}/call-card/generate")
     assert r.status_code == 201
     c = r.json()
-    assert c["validation_status"] == "VALID" and c["version"] == 1 and c["label"].startswith("AI-generated draft")
+    assert c["validation_status"] == "VALID" and c["version"] == 1 and c["label"] == "Ready for CRM agent"
     body = c["content"]
     assert {t["test_code"] for t in body["retest"]["recommended_tests"]} == {"HBA1C", "FBS", "PPBS", "LIPID"}
     assert body["retest"]["tier"] == "MEDIUM" and len(body["retest"]["score_breakdown"]) == 5
-    assert body["doctor_script"]["scientific_talking_points"] and body["caller_script"]["free_followup_pitch"]
-    assert body["needs_doctor_review"] is True and body["retest"]["ideal_window"]["from"]
+    assert body["caller_script"]["free_followup_pitch"] and "doctor_script" not in body
+    assert body["retest"]["ideal_window"]["from"]
     data, rules, content = ctx(fid)
     assert cc.validate_all(content, data, rules) == []
     assert "Delvin" not in json.dumps(data) and "9876543210" not in json.dumps(data)  # de-identified input
@@ -45,7 +45,7 @@ def test_ac10_card_has_all_three_parts_and_validates(admin):
 def test_grounding_rejects_invented_numbers_and_unknown_tests():
     data, rules, content = ctx(fid_for())
     bad = copy.deepcopy(content)
-    bad["doctor_script"]["discussion_points"].append("HbA1c was 7.9 last time")
+    bad["caller_script"]["closing"] = "HbA1c was 7.9 last time"
     assert any("7.9" in e for e in cc.check_grounding(bad, data))
     bad = copy.deepcopy(content)
     bad["retest"]["recommended_tests"][0]["test_code"] = "MAGIC"
@@ -161,34 +161,28 @@ def test_caller_card_hides_clinical_content_and_fills_placeholders(admin, caller
     assert caller.post(f"{API}/followups/{fid}/call-card/generate").status_code == 403
 
 
-def test_approval_required_setting_and_doctor_approval_rules(admin, caller, doctor):
+def test_call_card_approve_endpoint_removed(admin, caller):
     fid = fid_for()
     cid = admin.post(f"{API}/followups/{fid}/call-card/generate").json()["id"]
-    admin.put(f"{API}/settings/caller_script_requires_approval", json={"value": True})
-    assert caller.get(f"{API}/followups/{fid}/caller-card").status_code == 409
-    assert admin.post(f"{API}/call-cards/{cid}/approve").status_code == 403  # approval is a doctor's job
-    ok = doctor.post(f"{API}/call-cards/{cid}/approve").json()
-    assert ok["approved"] and ok["label"] == "Approved by doctor"
     assert caller.get(f"{API}/followups/{fid}/caller-card").status_code == 200
-    new = admin.post(f"{API}/followups/{fid}/call-card/generate").json()  # a regenerated version starts unapproved
-    assert not new["approved"] and doctor.post(f"{API}/call-cards/{cid}/approve").status_code == 409  # old version
+    assert admin.post(f"{API}/call-cards/{cid}/approve").status_code == 404
 
 
-def test_doctor_edit_makes_new_version_and_is_still_safety_checked(admin, doctor):
+def test_admin_edit_makes_new_version_and_is_still_safety_checked(admin, caller):
     fid = fid_for()
     c = admin.post(f"{API}/followups/{fid}/call-card/generate").json()
     edited = copy.deepcopy(c["content"])
-    edited["doctor_script"]["opening"] = "Custom opening written by the doctor."
-    r = doctor.put(f"{API}/call-cards/{c['id']}", json={"content": edited})
-    assert r.status_code == 200 and r.json()["version"] == 2 and r.json()["content"]["doctor_script"]["opening"].startswith("Custom")
-    assert doctor.get(f"{API}/followups/{fid}/call-card").json()["versions"][1]["edited_by"] is not None
+    edited["caller_script"]["closing"] = "Thank you for speaking with us."
+    r = admin.put(f"{API}/call-cards/{c['id']}", json={"content": edited})
+    assert r.status_code == 200 and r.json()["version"] == 2 and r.json()["content"]["caller_script"]["closing"].startswith("Thank")
+    assert admin.get(f"{API}/followups/{fid}/call-card").json()["versions"][1]["edited_by"] is not None
     edited["caller_script"]["opening"] = "You have cancer {patient_name}."
-    bad = doctor.put(f"{API}/call-cards/{r.json()['id']}", json={"content": edited})
+    bad = admin.put(f"{API}/call-cards/{r.json()['id']}", json={"content": edited})
     assert bad.status_code == 422 and "cancer" in bad.json()["detail"]
-    assert doctor.put(f"{API}/call-cards/{c['id']}", json={}).status_code == 422
+    assert admin.put(f"{API}/call-cards/{c['id']}", json={}).status_code == 422
     fixed = copy.deepcopy(c["content"])
     fixed["retest"]["confidence"] = "unsure"
-    assert doctor.put(f"{API}/call-cards/{c['id']}", json={"content": fixed}).status_code == 422
+    assert admin.put(f"{API}/call-cards/{c['id']}", json={"content": fixed}).status_code == 422
 
 
 def test_views_are_audited_and_nothing_is_stored_for_missing_cards(admin):

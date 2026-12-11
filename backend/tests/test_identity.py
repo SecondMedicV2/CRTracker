@@ -116,20 +116,17 @@ def test_different_age_or_gender_is_a_new_patient():
     assert (s1, s2) == (status.READY, status.READY) and count_patients() == 3
 
 
-def test_roles_and_masking(admin, caller, doctor):
+def test_roles_and_masking(admin, caller):
     make("Delvin", "M", 28, "9876543210")
     make("Delvin", "M", 28, "9123456780")
     r = caller.get(f"{API}/identity-reviews")
     assert r.status_code == 200 and r.json()[0]["existing"]["mobile"] == "XXXXXX3210"
     assert "classification" not in str(r.json())  # callers never see results
     assert caller.get(f"{API}/patients").status_code == 403
-    assert doctor.get(f"{API}/identity-reviews").status_code == 403
     rid = r.json()[0]["id"]
-    assert doctor.post(f"{API}/identity-reviews/{rid}/decide", json={"decision": "SAME"}).status_code == 403
     assert caller.post(f"{API}/identity-reviews/{rid}/decide", json={"decision": "MAYBE"}).status_code == 422
     assert caller.post(f"{API}/identity-reviews/{rid}/decide", json={"decision": "SAME"}).status_code == 200
     assert caller.post(f"{API}/identity-reviews/{rid}/unmerge").status_code == 403  # admin only
-    assert doctor.get(f"{API}/patients").json()[0]["mobile"].startswith("XXXXXX")
     assert admin.get(f"{API}/patients").json()[0]["mobile"].isdigit()
 
 

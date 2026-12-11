@@ -62,7 +62,7 @@ function TimelineStrip({
       });
       setAdherence("");
       setSymptom("");
-      setMsg(res.clinical_task_id ? "Check-in saved; doctor review task created." : "Check-in recorded.");
+      setMsg(res.clinical_task_id ? "Check-in saved; review task created." : "Check-in recorded.");
       onCheckinSaved?.();
     } catch (err: any) {
       setMsg(err.message || "Could not save check-in");

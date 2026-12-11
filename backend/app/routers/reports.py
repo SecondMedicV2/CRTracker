@@ -10,7 +10,7 @@ from ..security import audit, require
 from ..settings_store import get_setting
 
 router = APIRouter(tags=["reports"])
-clinical = require("ADMIN", "DOCTOR")  # callers never see results (Part 3.2, AC12)
+clinical = require("ADMIN")  # callers never see results (Part 3.2, AC12)
 
 
 def param_out(p: ReportParameter) -> dict:

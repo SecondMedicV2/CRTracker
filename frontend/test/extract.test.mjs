@@ -765,4 +765,76 @@ Total Cholesterol 240 mg/dL <200
     );
     assert.strictEqual(res.status, 404);
   });
+
+  it("test_insight_409_when_no_parameters_and_lifecycle_and_caller_rbac", async () => {
+    const resRep = await worker.fetch(
+      new Request("http://localhost:3000/api/v1/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          order_id: "ORD-INSIGHT-TEST",
+          patient_name: "Rahul Dravid",
+          mobile: "9876500099",
+          gender: "M",
+          age: 48,
+          collected_on: "2026-03-01",
+          status: "NEEDS_REVIEW",
+        }),
+      }),
+      env
+    );
+    const rep = await resRep.json();
+
+    const resIns409 = await worker.fetch(
+      new Request(`http://localhost:3000/api/v1/reports/${rep.id}/insight`, {
+        method: "GET",
+        headers: { Cookie: adminCookie },
+      }),
+      env
+    );
+    assert.strictEqual(resIns409.status, 409);
+    const body409 = await resIns409.json();
+    assert.strictEqual(body409.detail, "Test values have not been read from this report yet.");
+
+    await worker.fetch(
+      new Request(`http://localhost:3000/api/v1/reports/${rep.id}/extract`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          text: "HbA1c H.P.L.C 6.8 % <5.7",
+        }),
+      }),
+      env
+    );
+
+    const resCallerBefore = await worker.fetch(
+      new Request(`http://localhost:3000/api/v1/reports/${rep.id}/insight`, {
+        method: "GET",
+        headers: { Cookie: callerCookie },
+      }),
+      env
+    );
+    assert.strictEqual(resCallerBefore.status, 403);
+
+    const resApprove = await worker.fetch(
+      new Request(`http://localhost:3000/api/v1/reports/${rep.id}/insight/approve`, {
+        method: "POST",
+        headers: { Cookie: adminCookie },
+      }),
+      env
+    );
+    assert.strictEqual(resApprove.status, 200);
+
+    const resCallerAfter = await worker.fetch(
+      new Request(`http://localhost:3000/api/v1/reports/${rep.id}/insight`, {
+        method: "GET",
+        headers: { Cookie: callerCookie },
+      }),
+      env
+    );
+    assert.strictEqual(resCallerAfter.status, 200);
+    const callerIns = await resCallerAfter.json();
+    assert.strictEqual(callerIns.caller_safe, true);
+    assert.ok(callerIns.content.caller_questions);
+  });
 });

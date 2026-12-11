@@ -68,7 +68,9 @@ function ReportViewInner({ id }: { id: string }) {
   const invalidParams = parameters.filter(isInvalid);
   const displayedParams = filterMode === "invalid_only" ? invalidParams : parameters;
 
-  const badgeClass = !r.classification
+  const badgeClass = parameters.length === 0
+    ? "bg-slate-100 text-slate-700 border border-slate-200"
+    : !r.classification
     ? "bg-slate-100 text-slate-700 border border-slate-200"
     : r.needs_review
     ? "bg-amber-100 text-amber-800 border border-amber-200"
@@ -76,7 +78,9 @@ function ReportViewInner({ id }: { id: string }) {
     ? "bg-rose-100 text-rose-800 border border-rose-200"
     : "bg-emerald-100 text-emerald-800 border border-emerald-200";
 
-  const badgeText = !r.classification
+  const badgeText = parameters.length === 0
+    ? "NOT READ YET"
+    : !r.classification
     ? "NOT READ YET"
     : r.needs_review
     ? "NEEDS REVIEW"

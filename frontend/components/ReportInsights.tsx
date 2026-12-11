@@ -84,6 +84,8 @@ export default function ReportInsights({ reportId }: { reportId: number | string
   }, [ins?.content?.overview]);
 
   if (error) {
+    const isNotReadYet = error && (error.includes("Test values have not been read") || error.includes("409"));
+    const displayError = isNotReadYet ? "Waiting for the report's values to be read" : error;
     if (role === "CALLER") {
       return (
         <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
@@ -95,7 +97,7 @@ export default function ReportInsights({ reportId }: { reportId: number | string
     return (
       <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
         <p className="font-semibold text-amber-900">No AI insight available yet</p>
-        <p className="mt-1 text-amber-800">{error}</p>
+        <p className="mt-1 text-amber-800">{displayError}</p>
         {isClinician && (
           <button
             disabled={busy}

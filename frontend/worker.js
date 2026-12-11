@@ -581,7 +581,7 @@ function recordAudit(store, me, action, entity, entityId) {
     action,
     entity,
     entity_id: String(entityId),
-    target: `${entity}-${entityId}`
+    target: entity === "report_insight" ? `report_insight:${entityId}` : `${entity}-${entityId}`
   });
 }
 
@@ -920,6 +920,7 @@ async function processLabtraceReport(env, store, report, ltSession, suppliedBody
     report.status = report.needs_review || !report.gender || !report.age ? "NEEDS_REVIEW" : "READY";
 
     const ins = await generateRulesInsight(env, report);
+    await kvPut(env, `report_insight:${report.id}`, ins, 90 * 86400);
     await kvPut(env, `insight:${report.id}`, ins, 90 * 86400);
     if (!store.insights) store.insights = {};
     store.insights[report.id] = ins;
@@ -1014,10 +1015,13 @@ async function geminiExtract(env, report, sourceText) {
 
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${env.GOOGLE_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": env.GOOGLE_API_KEY
+        },
         body: JSON.stringify({
           systemInstruction: {
             parts: [{ text: EXTRACT_SYSTEM_PROMPT }]
@@ -2599,10 +2603,17 @@ async function handleApiRequest(request, url, env) {
     const sub = insightMatch[2];
     const rep = store.reports.find((r) => r.id === rid);
     if (!rep) return reply(404, { detail: "Report not found" });
-    let ins = await kvGet(env, `insight:${rid}`);
+
+    const params = (await kvGet(env, `report_params:${rid}`)) || [];
+    if (params.length === 0) {
+      return reply(409, { detail: "Test values have not been read from this report yet." });
+    }
+
+    let ins = await kvGet(env, `report_insight:${rid}`) || await kvGet(env, `insight:${rid}`);
     if (!ins) {
       ins = await generateRulesInsight(env, rep);
-      await kvPut(env, `insight:${rid}`, ins);
+      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
+      await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       if (!store.insights) store.insights = {};
       store.insights[rid] = ins;
       await saveStore(env, store);
@@ -2617,20 +2628,25 @@ async function handleApiRequest(request, url, env) {
           caller_safe: true,
           content: {
             overview: ins.overview || "",
-            caller_questions: ins.content?.suggestions?.caller_questions || [],
-            doctor_connect: ins.doctor_connect || {},
-            red_flag_protocol: ins.red_flag_protocol || "",
-            limitations: ins.limitations || "",
-            suggested_window_days: ins.future?.suggested_window_days || null
+            caller_questions: ins.content?.suggestions?.caller_questions || ins.suggestions?.caller_questions || [],
+            doctor_connect: ins.doctor_connect || ins.content?.doctor_connect || {},
+            red_flag_protocol: ins.red_flag_protocol || ins.content?.red_flag_protocol || "",
+            limitations: ins.limitations || ins.content?.limitations || "",
+            suggested_window_days: ins.future?.suggested_window_days || ins.content?.future?.suggested_window_days || null
           }
         });
       }
+      recordAudit(store, me, "view", "report_insight", rid);
+      await saveStore(env, store);
       return reply(200, ins);
     }
+    if (me.role !== "ADMIN") return reply(403, { detail: "Only administrators can modify insights." });
+
     if (sub === "/regenerate" && method === "POST") {
       ins = await generateRulesInsight(env, rep);
-      await kvPut(env, `insight:${rid}`, ins);
-      recordAudit(store, me, "regenerate", "insight", rid);
+      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
+      await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
+      recordAudit(store, me, "regenerate", "report_insight", rid);
       await saveStore(env, store);
       return reply(200, ins);
     }
@@ -2638,19 +2654,21 @@ async function handleApiRequest(request, url, env) {
       ins.status = "APPROVED";
       ins.approved_by = me.id;
       ins.approved_at = new Date().toISOString();
-      await kvPut(env, `insight:${rid}`, ins);
+      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
+      await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       const fu = (store.followups || []).find((f) => f.report_id === rid);
       if (fu) {
         fu.priority = "PRIORITY";
       }
-      recordAudit(store, me, "approve", "insight", rid);
+      recordAudit(store, me, "approve", "report_insight", rid);
       await saveStore(env, store);
       return reply(200, ins);
     }
     if (sub === "/reject" && method === "POST") {
       ins.status = "REJECTED";
-      await kvPut(env, `insight:${rid}`, ins);
-      recordAudit(store, me, "reject", "insight", rid);
+      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
+      await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
+      recordAudit(store, me, "reject", "report_insight", rid);
       await saveStore(env, store);
       return reply(200, ins);
     }
@@ -2660,8 +2678,16 @@ async function handleApiRequest(request, url, env) {
         ins.overview = b.overview;
         if (ins.content) ins.content.overview = b.overview;
       }
-      await kvPut(env, `insight:${rid}`, ins);
-      recordAudit(store, me, "edit", "insight", rid);
+      if (b.doctor_connect) {
+        if (b.doctor_connect.priority === "URGENT") {
+          b.doctor_connect.priority = "PRIORITY";
+        }
+        ins.doctor_connect = b.doctor_connect;
+        if (ins.content) ins.content.doctor_connect = b.doctor_connect;
+      }
+      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
+      await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
+      recordAudit(store, me, "edit", "report_insight", rid);
       await saveStore(env, store);
       return reply(200, ins);
     }

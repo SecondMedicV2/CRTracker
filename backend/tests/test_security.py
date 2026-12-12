@@ -29,9 +29,11 @@ CALLER_OK = {
     ("GET", "/api/v1/health-hubs"), ("GET", "/api/v1/followups/{fid}/retest-plan"),
     ("POST", "/api/v1/retest-recommendations/{rid}/book"), ("POST", "/api/v1/retest-recommendations/{rid}/ordered"),
     ("GET", "/api/v1/followups/{fid}/journey"), ("POST", "/api/v1/followups/{fid}/journey/checkin"),
-    ("GET", "/api/v1/care-plans"), ("GET", "/api/v1/care-plans/{code}"), ("POST", "/api/v1/care-plans/enroll"),
+    ("GET", "/api/v1/care-plans"), ("GET", "/api/v1/care-plans/{code}"), ("POST", "/api/v1/care-plans/enrollments/{enrollment_id}/pay"),
     ("GET", "/api/v1/care-plans/enrollments"), ("POST", "/api/v1/care-plans/enrollments/{enrollment_id}/consume"),
     ("GET", "/api/v1/membership-plans"), ("GET", "/api/v1/patients/{pid}/memberships"), ("POST", "/api/v1/memberships/enroll"),
+    ("POST", "/api/v1/memberships/{mid}/payments"), ("POST", "/api/v1/memberships/{mid}/consume"),
+    ("POST", "/api/v1/memberships/{mid}/online-order"), ("POST", "/api/v1/memberships/{mid}/online-confirm"),
 }
 ADMIN_FORBIDDEN = set()
 
@@ -65,7 +67,7 @@ def test_admin_matrix(admin):
 
 def test_new_routes_must_be_classified():
     """Fails when someone adds a route without deciding who may call it (update the sets above)."""
-    assert len(list(routes())) == 140
+    assert len(list(routes())) == 155
 
 
 # ---- the two leaks the review found ----

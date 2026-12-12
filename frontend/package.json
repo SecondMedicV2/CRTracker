@@ -9,6 +9,7 @@
     "build:cf": "next build",
     "test:extract": "node --test test/extract.test.mjs",
     "test:e2e": "node --test test/e2e.test.mjs",
+    "test:kv": "node --test test/kv_usage.test.mjs",
     "cf:dev": "wrangler dev",
     "cf:deploy": "npm run build:cf && wrangler deploy"
   },

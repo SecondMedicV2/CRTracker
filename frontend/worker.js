@@ -920,7 +920,6 @@ async function processLabtraceReport(env, store, report, ltSession, suppliedBody
     report.status = report.needs_review || !report.gender || !report.age ? "NEEDS_REVIEW" : "READY";
 
     const ins = await generateRulesInsight(env, report);
-    await kvPut(env, `report_insight:${report.id}`, ins, 90 * 86400);
     await kvPut(env, `insight:${report.id}`, ins, 90 * 86400);
     if (!store.insights) store.insights = {};
     store.insights[report.id] = ins;
@@ -1484,136 +1483,181 @@ let memoryStore = null;
 
 async function getStore(env) {
   if (env && env.CRTRACKER_DATA) {
-    try {
-      const data = await env.CRTRACKER_DATA.get(STATE_KEY, "json");
-      if (data) {
-        if (!data[PURGE_KEY]) {
-          const keptReports = (data.reports || []).filter((r) => r && r.source === "labtrace");
-          const keptReportIds = new Set(keptReports.map((r) => r.id));
-          const keptPatientIds = new Set(keptReports.map((r) => r.patient_id).filter(Boolean));
+    // No try/catch here on purpose: if the read fails, falling through to the default-store
+    // write below would replace every patient record with an empty store. Let the caller fail instead.
+    const text = await env.CRTRACKER_DATA.get(STATE_KEY, "text");
+    const data = text ? JSON.parse(text) : null;
+    if (data) {
+      STORE_TEXT.set(data, text);
+      if (!data[PURGE_KEY]) {
+        const keptReports = (data.reports || []).filter((r) => r && r.source === "labtrace");
+        const keptReportIds = new Set(keptReports.map((r) => r.id));
+        const keptPatientIds = new Set(keptReports.map((r) => r.patient_id).filter(Boolean));
 
-          data.batches = (data.batches || []).filter((b) => b && b.source === "labtrace");
-          data.orders = (data.orders || []).filter((o) => o && o.labtrace_work_order_id);
-          data.reports = keptReports;
-          data.followups = (data.followups || []).filter((f) => f && keptReportIds.has(f.report_id));
-          const keptFollowupIds = new Set(data.followups.map((f) => String(f.id)));
+        data.batches = (data.batches || []).filter((b) => b && b.source === "labtrace");
+        data.orders = (data.orders || []).filter((o) => o && o.labtrace_work_order_id);
+        data.reports = keptReports;
+        data.followups = (data.followups || []).filter((f) => f && keptReportIds.has(f.report_id));
+        const keptFollowupIds = new Set(data.followups.map((f) => String(f.id)));
 
-          data.patients = (data.patients || []).filter((p) => p && keptPatientIds.has(p.id));
+        data.patients = (data.patients || []).filter((p) => p && keptPatientIds.has(p.id));
 
-          const workflows = {};
-          for (const [k, v] of Object.entries(data.workflows || {})) {
-            if (keptFollowupIds.has(String(k))) workflows[k] = v;
-          }
-          data.workflows = workflows;
+        const workflows = {};
+        for (const [k, v] of Object.entries(data.workflows || {})) {
+          if (keptFollowupIds.has(String(k))) workflows[k] = v;
+        }
+        data.workflows = workflows;
 
-          const comments = {};
-          for (const [k, v] of Object.entries(data.comments || {})) {
-            if (keptFollowupIds.has(String(k))) comments[k] = v;
-          }
-          data.comments = comments;
+        const comments = {};
+        for (const [k, v] of Object.entries(data.comments || {})) {
+          if (keptFollowupIds.has(String(k))) comments[k] = v;
+        }
+        data.comments = comments;
 
-          data.users = (data.users || []).filter((u) => !(u && u.email === "admin@secondmedic.com" && !u.password_hash));
-          delete data.me;
+        data.users = (data.users || []).filter((u) => !(u && u.email === "admin@secondmedic.com" && !u.password_hash));
+        delete data.me;
 
-          data[PURGE_KEY] = true;
-          await saveStore(env, data);
-        }
-        // Older versions kept LabTrace and MyOperator credentials in Settings, readable by anyone.
-        // They now live only in Worker secrets, so drop any stored copy for good.
-        const leaked = Object.keys(data.settings || {}).filter((k) => ENV_ONLY_SETTING.test(k));
-        if (leaked.length) {
-          leaked.forEach((k) => delete data.settings[k]);
-          await saveStore(env, data);
-        }
-        if (data.settings && data.settings.pull_every_minutes === undefined) data.settings.pull_every_minutes = 20;
-        if (data.settings && data.settings.pull_lookback_days === undefined) data.settings.pull_lookback_days = 7;
-        if (data.settings && data.settings.care_services === undefined) data.settings.care_services = DEFAULT_CARE_SERVICES;
-        if (data.settings && data.settings.relationship_thresholds === undefined) data.settings.relationship_thresholds = DEFAULT_RELATIONSHIP_THRESHOLDS;
-        if (!data.care_touchpoints) data.care_touchpoints = [];
-        if (!data.health_profiles) data.health_profiles = {};
-        if (!data.program_recommendations) data.program_recommendations = [];
-        if (!data.patient_medications) data.patient_medications = [];
-        if (!data.refill_schedules) data.refill_schedules = [];
-        if (!data.referrals) data.referrals = [];
-        if (!data.home_readings) data.home_readings = [];
-        if (!data.home_visits) data.home_visits = [];
-        if (!data.monitoring_schedules) data.monitoring_schedules = [];
-        if (!data.clinical_tasks) data.clinical_tasks = [];
-        if (!data.family_links) data.family_links = [];
-        if (!data.family_consents) data.family_consents = [];
-        if (!data.recommendations) data.recommendations = {};
-        if (!data.care_journeys) data.care_journeys = [];
-        if (!data.outbound_messages) data.outbound_messages = [];
-        if (data.settings && data.settings.whatsapp_enabled === undefined) data.settings.whatsapp_enabled = false;
-        if (data.settings && data.settings.callback_number === undefined) data.settings.callback_number = "";
-        ensureHubs(data);
-        if (!data.crm_agents) data.crm_agents = [];
-        let crmMigrated = false;
-        if (data.doctors) {
-          delete data.doctors;
-          crmMigrated = true;
-        }
-        if ((data.users || []).some((u) => u && u.role === "DOCTOR")) {
-          data.users = (data.users || []).filter((u) => u && u.role !== "DOCTOR");
-          crmMigrated = true;
-        }
-        if (!data.followups) data.followups = [];
-        for (const f of data.followups) {
-          if (f.assigned_doctor_id !== undefined) {
-            if (f.assigned_agent_id === undefined) f.assigned_agent_id = null;
-            delete f.assigned_doctor_id;
-            crmMigrated = true;
-          }
-          if (f.stage === "DOCTOR_DONE") { f.stage = "COMPLETED"; crmMigrated = true; }
-          if (f.retest_status === "DOCTOR_TO_SET") { f.retest_status = "SCHEDULE_PENDING"; crmMigrated = true; }
-          if (f.retest_status === "DOCTOR_SET") { f.retest_status = "MANUAL_SET"; crmMigrated = true; }
-        }
-        for (const r of data.reports || []) {
-          if (r.status === "READY" && !data.followups.some((f) => f.report_id === r.id)) {
-            data.followups.push({
-              id: nextId(data.followups),
-              patient_id: r.patient_id,
-              patient_name: r.patient_name || "Patient",
-              mobile: r.mobile || "",
-              report_id: r.id,
-              due_on: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
-              stage: "QUEUED",
-              priority: "PRIORITY",
-              attempts: 0,
-              report_age_days: 0,
-              buckets: ["OTHER"],
-              retest_score: 50,
-              retest_tier: "MEDIUM",
-              assigned_agent_id: null,
-              suppressed_reason: "",
-              score_breakdown: [],
-              buckets_detail: []
-            });
-          }
-        }
-        if (crmMigrated) await saveStore(env, data);
-        return data;
+        data[PURGE_KEY] = true;
+        await saveStore(env, data);
       }
-    } catch (_) {}
+      // Older versions kept LabTrace and MyOperator credentials in Settings, readable by anyone.
+      // They now live only in Worker secrets, so drop any stored copy for good.
+      const leaked = Object.keys(data.settings || {}).filter((k) => ENV_ONLY_SETTING.test(k));
+      if (leaked.length) {
+        leaked.forEach((k) => delete data.settings[k]);
+        await saveStore(env, data);
+      }
+      if (data.settings && data.settings.pull_every_minutes === undefined) data.settings.pull_every_minutes = 20;
+      if (data.settings && data.settings.pull_lookback_days === undefined) data.settings.pull_lookback_days = 7;
+      if (data.settings && data.settings.care_services === undefined) data.settings.care_services = DEFAULT_CARE_SERVICES;
+      if (data.settings && data.settings.relationship_thresholds === undefined) data.settings.relationship_thresholds = DEFAULT_RELATIONSHIP_THRESHOLDS;
+      if (!data.care_touchpoints) data.care_touchpoints = [];
+      if (!data.health_profiles) data.health_profiles = {};
+      if (!data.program_recommendations) data.program_recommendations = [];
+      if (!data.patient_medications) data.patient_medications = [];
+      if (!data.refill_schedules) data.refill_schedules = [];
+      if (!data.referrals) data.referrals = [];
+      if (!data.home_readings) data.home_readings = [];
+      if (!data.home_visits) data.home_visits = [];
+      if (!data.monitoring_schedules) data.monitoring_schedules = [];
+      if (!data.clinical_tasks) data.clinical_tasks = [];
+      if (!data.family_links) data.family_links = [];
+      if (!data.family_consents) data.family_consents = [];
+      if (!data.recommendations) data.recommendations = {};
+      if (!data.care_journeys) data.care_journeys = [];
+      if (!data.outbound_messages) data.outbound_messages = [];
+      if (data.settings && data.settings.whatsapp_enabled === undefined) data.settings.whatsapp_enabled = false;
+      if (data.settings && data.settings.callback_number === undefined) data.settings.callback_number = "";
+      ensureHubs(data);
+      if (!data.crm_agents) data.crm_agents = [];
+      let crmMigrated = false;
+      if (data.doctors) {
+        delete data.doctors;
+        crmMigrated = true;
+      }
+      if ((data.users || []).some((u) => u && u.role === "DOCTOR")) {
+        data.users = (data.users || []).filter((u) => u && u.role !== "DOCTOR");
+        crmMigrated = true;
+      }
+      if (!data.followups) data.followups = [];
+      for (const f of data.followups) {
+        if (f.assigned_doctor_id !== undefined) {
+          if (f.assigned_agent_id === undefined) f.assigned_agent_id = null;
+          delete f.assigned_doctor_id;
+          crmMigrated = true;
+        }
+        if (f.stage === "DOCTOR_DONE") { f.stage = "COMPLETED"; crmMigrated = true; }
+        if (f.retest_status === "DOCTOR_TO_SET") { f.retest_status = "SCHEDULE_PENDING"; crmMigrated = true; }
+        if (f.retest_status === "DOCTOR_SET") { f.retest_status = "MANUAL_SET"; crmMigrated = true; }
+      }
+      for (const r of data.reports || []) {
+        if (r.status === "READY" && !data.followups.some((f) => f.report_id === r.id)) {
+          data.followups.push({
+            id: nextId(data.followups),
+            patient_id: r.patient_id,
+            patient_name: r.patient_name || "Patient",
+            mobile: r.mobile || "",
+            report_id: r.id,
+            due_on: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+            stage: "QUEUED",
+            priority: "PRIORITY",
+            attempts: 0,
+            report_age_days: 0,
+            buckets: ["OTHER"],
+            retest_score: 50,
+            retest_tier: "MEDIUM",
+            assigned_agent_id: null,
+            suppressed_reason: "",
+            score_breakdown: [],
+            buckets_detail: []
+          });
+        }
+      }
+      if (crmMigrated) await saveStore(env, data);
+      return data;
+    }
   }
   if (!memoryStore) {
     memoryStore = getDefaultStore();
-    if (env && env.CRTRACKER_DATA) {
-      try {
-        await env.CRTRACKER_DATA.put(STATE_KEY, JSON.stringify(memoryStore));
-      } catch (_) {}
-    }
+    await writeStore(env, memoryStore);
   }
   return memoryStore;
 }
 
-async function saveStore(env, store) {
-  memoryStore = store;
-  if (env && env.CRTRACKER_DATA) {
+// The whole app state is one KV value, so every save rewrites all of it, and the free plan
+// allows only 1,000 KV writes a day. To keep writes down:
+//  - a save is skipped when the state is byte-for-byte what was last read or written;
+//  - during an API request saves are only marked, and handleApiRequest writes once at the end.
+const STORE_TEXT = new WeakMap(); // store object -> JSON last read from or written to KV
+const DEFER_SAVE = Symbol("deferSave"); // symbol keys are left out by JSON.stringify
+const SAVE_PENDING = Symbol("savePending");
+
+// Keep the state value small: older audit entries move to their own KV keys (kept, never dropped),
+// and only the newest notifications stay.
+const AUDIT_KEEP_MAX = 1000;
+const AUDIT_KEEP_AFTER_ARCHIVE = 500;
+const NOTIFICATIONS_KEEP = 200;
+
+async function compactStore(env, store) {
+  const audit = store.audit;
+  if (Array.isArray(audit) && audit.length > AUDIT_KEEP_MAX) {
+    // Entries are added with unshift, so the oldest are at the end.
+    const older = audit.slice(AUDIT_KEEP_AFTER_ARCHIVE);
+    const firstId = older.reduce((m, x) => Math.min(m, Number(x && x.id) || 0), Infinity);
+    const lastId = older.reduce((m, x) => Math.max(m, Number(x && x.id) || 0), 0);
     try {
-      await env.CRTRACKER_DATA.put(STATE_KEY, JSON.stringify(store));
-    } catch (_) {}
+      await env.CRTRACKER_DATA.put(`audit_archive:${String(firstId).padStart(10, "0")}-${String(lastId).padStart(10, "0")}`, JSON.stringify(older));
+      store.audit = audit.slice(0, AUDIT_KEEP_AFTER_ARCHIVE);
+    } catch (_) {
+      // Archive write failed: keep every entry in the state rather than lose any.
+    }
   }
+  const notes = store.notifications;
+  if (notes && Array.isArray(notes.items) && notes.items.length > NOTIFICATIONS_KEEP) {
+    notes.items = notes.items.slice(0, NOTIFICATIONS_KEEP);
+    notes.unread = notes.items.filter((n) => n && !n.read).length;
+  }
+}
+
+async function writeStore(env, store) {
+  memoryStore = store;
+  if (!(env && env.CRTRACKER_DATA)) return;
+  try {
+    await compactStore(env, store);
+    const text = JSON.stringify(store);
+    if (STORE_TEXT.get(store) === text) return;
+    await env.CRTRACKER_DATA.put(STATE_KEY, text);
+    STORE_TEXT.set(store, text);
+  } catch (_) {}
+}
+
+async function saveStore(env, store) {
+  if (store && store[DEFER_SAVE]) {
+    memoryStore = store;
+    store[SAVE_PENDING] = true;
+    return;
+  }
+  await writeStore(env, store);
 }
 
 function reply(status, body, cookie) {
@@ -1640,8 +1684,28 @@ async function handleApiRequest(request, url, env) {
     if (origin && origin !== url.origin) return reply(403, { detail: "Cross-site request refused." });
   }
 
-  const store = await getStore(env);
+  let store;
+  try {
+    store = await getStore(env);
+  } catch (_) {
+    return reply(503, { detail: "Data store is temporarily unavailable. Please try again." });
+  }
 
+  // Handlers call saveStore freely; during the request that only marks the state as changed,
+  // and it is written to KV once here, before the response goes out.
+  store[DEFER_SAVE] = true;
+  try {
+    return await routeApiRequest(request, url, env, store, path, method);
+  } finally {
+    store[DEFER_SAVE] = false;
+    if (store[SAVE_PENDING]) {
+      store[SAVE_PENDING] = false;
+      await writeStore(env, store);
+    }
+  }
+}
+
+async function routeApiRequest(request, url, env, store, path, method) {
   if (path === "/auth/login" && method === "POST") return signIn(request, env, store);
 
   if (path === "/auth/logout") {
@@ -2609,10 +2673,10 @@ async function handleApiRequest(request, url, env) {
       return reply(409, { detail: "Test values have not been read from this report yet." });
     }
 
-    let ins = await kvGet(env, `report_insight:${rid}`) || await kvGet(env, `insight:${rid}`);
+    // Insights live under insight:<id>; report_insight:<id> is only read for reports saved by older versions.
+    let ins = await kvGet(env, `insight:${rid}`) || await kvGet(env, `report_insight:${rid}`);
     if (!ins) {
       ins = await generateRulesInsight(env, rep);
-      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
       await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       if (!store.insights) store.insights = {};
       store.insights[rid] = ins;
@@ -2644,7 +2708,6 @@ async function handleApiRequest(request, url, env) {
 
     if (sub === "/regenerate" && method === "POST") {
       ins = await generateRulesInsight(env, rep);
-      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
       await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       recordAudit(store, me, "regenerate", "report_insight", rid);
       await saveStore(env, store);
@@ -2654,7 +2717,6 @@ async function handleApiRequest(request, url, env) {
       ins.status = "APPROVED";
       ins.approved_by = me.id;
       ins.approved_at = new Date().toISOString();
-      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
       await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       const fu = (store.followups || []).find((f) => f.report_id === rid);
       if (fu) {
@@ -2666,7 +2728,6 @@ async function handleApiRequest(request, url, env) {
     }
     if (sub === "/reject" && method === "POST") {
       ins.status = "REJECTED";
-      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
       await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       recordAudit(store, me, "reject", "report_insight", rid);
       await saveStore(env, store);
@@ -2685,7 +2746,6 @@ async function handleApiRequest(request, url, env) {
         ins.doctor_connect = b.doctor_connect;
         if (ins.content) ins.content.doctor_connect = b.doctor_connect;
       }
-      await kvPut(env, `report_insight:${rid}`, ins, 90 * 86400);
       await kvPut(env, `insight:${rid}`, ins, 90 * 86400);
       recordAudit(store, me, "edit", "report_insight", rid);
       await saveStore(env, store);
@@ -5055,7 +5115,7 @@ export default {
         headers: { "X-Edge-Secret": env.EDGE_SECRET }
       }).catch(() => {}));
     } else {
-      // Background refill reminders & LabTrace sync. The cron fires every 2 minutes;
+      // Background refill reminders & LabTrace sync. The cron fires every 2 hours (wrangler.jsonc);
       // LabTrace only pulls when the "Repeat Lab Sync Every (minutes)" setting says it is time.
       ctx.waitUntil((async () => {
         const store = await getStore(env);
@@ -5066,12 +5126,11 @@ export default {
         const pending = [];
         for (const r of store.reports || []) {
           if (r.source === "labtrace") {
-            const hasParams = Boolean(await kvGet(env, `report_params:${r.id}`));
             const st = (r.extract_status || "PENDING").toUpperCase();
             const attempts = Number(r.extract_attempts) || 0;
-            if (!hasParams && attempts < 5 && ["PENDING", "NO_PDF", "FAILED", ""].includes(st)) {
-              pending.push(r);
-            }
+            // Check the report's own status first, so finished reports cost no KV read on each tick.
+            if (attempts >= 5 || !["PENDING", "NO_PDF", "FAILED", ""].includes(st)) continue;
+            if (!(await kvGet(env, `report_params:${r.id}`))) pending.push(r);
           }
         }
         pending.sort((a, b) => (a.collected_on || "").localeCompare(b.collected_on || "") || a.id - b.id);

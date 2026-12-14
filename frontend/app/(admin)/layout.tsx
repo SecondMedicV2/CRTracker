@@ -22,10 +22,20 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!me) return;
+    // Every poll costs Cloudflare KV reads, so poll every 2 minutes and only while the tab is visible.
     const load = () => api<Notifications>("/notifications").then(setNotes).catch(() => {});
     load();
-    const timer = setInterval(load, 30000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 120000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [me]);
 
   async function markRead() {

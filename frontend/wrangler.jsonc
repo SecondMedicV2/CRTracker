@@ -1,7 +1,8 @@
 {
   // Cloudflare project "crtracker" (free plan): static site + a small Worker.
   "name": "crtracker",
-  "account_id": "dbfc3f01b445eaf2028db6f060be9ea8",
+  // Production lives in the shared SecondMedic account; Git builds from main deploy here.
+  "account_id": "5b72e8fe0163feb30152a2e29e231935",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
@@ -14,14 +15,14 @@
   "kv_namespaces": [
     {
       "binding": "CRTRACKER_DATA",
-      "id": "6d4e33136bd34f2a8536e5bddbfd04c9"
+      "id": "2608de4217dc4c36b7095fdc138eda5d"
     }
   ],
   "d1_databases": [
     {
       "binding": "crtracker_db",
       "database_name": "crtracker-db",
-      "database_id": "247e9aae-19ac-4a18-a629-e577ca48ceaf"
+      "database_id": "15ed5d63-02ae-4155-8999-90a3d0387acc"
     }
   ],
   "ai": {
